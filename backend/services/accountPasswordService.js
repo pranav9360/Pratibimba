@@ -17,7 +17,7 @@ export const changeOwnPassword = async (actor, { currentPassword, newPassword },
     if (!isPasswordSessionCurrent(user, claims)) {
       throw new AppError("Your password has changed. Please sign in again.", 401);
     }
-    if (!await bcrypt.compare(currentPassword, user.password)) {
+    if (!user.password || !await bcrypt.compare(currentPassword, user.password)) {
       throw new AppError("Current password is incorrect.", 400);
     }
     user.password = newPassword;

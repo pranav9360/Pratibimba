@@ -16,7 +16,9 @@ const managementPaths = ["/prakalpa-management", "/user-management", "/role-acce
 const load = (file, role, pathname = "/dashboard", cache = new Map()) => {
   const filename = resolve(frontend, "src", file);
   if (cache.has(filename)) return cache.get(filename);
-  const source = readFileSync(filename, "utf8").replaceAll("import.meta.env.BASE_URL", '"/"');
+  const source = readFileSync(filename, "utf8").replaceAll("import.meta.env.BASE_URL", '"/"')
+    .replaceAll("import.meta.env.VITE_GOOGLE_CLIENT_ID", "undefined")
+    .replaceAll("import.meta.env.VITE_PASSWORDLESS_PROVISIONING", "undefined");
   const compiled = ts.transpileModule(source, { compilerOptions: {
     module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true,
   }, fileName: filename }).outputText;

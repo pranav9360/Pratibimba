@@ -1,3 +1,4 @@
+import { passwordlessProvisioning } from "../utils/passwordlessProvisioning.js";
 import { isValidNewPassword, PASSWORD_POLICY_MESSAGE } from "../../shared/password-policy.mjs";
 import User from "../models/User.js";
 import Role from "../models/Role.js";
@@ -33,6 +34,9 @@ const editableData = (data) => {
     if (data[key] !== undefined && typeof data[key] !== "string") {
       throw new AppError("User text fields must be strings", 400);
     }
+  }
+  if (passwordlessProvisioning() && data.password !== undefined) {
+    throw new AppError("Google accounts do not use a Pratibimba password.", 400);
   }
   if (data.password !== undefined && !isValidNewPassword(data.password)) {
     throw new AppError(PASSWORD_POLICY_MESSAGE, 400);
