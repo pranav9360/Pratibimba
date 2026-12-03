@@ -26,6 +26,9 @@ function roleMeta(role: Role) {
   return ROLE_OPTIONS.find((r) => r.value === role) ?? ROLE_OPTIONS.find((r) => r.value === "auditor")!;
 }
 
+const passwordlessProvisioning = Boolean(import.meta.env.VITE_GOOGLE_CLIENT_ID) ||
+  import.meta.env.VITE_PASSWORDLESS_PROVISIONING === "true";
+
 type UserFormData = {
   name: string;
   email: string;
@@ -76,6 +79,7 @@ function UserForm({ initial, onSave, currentUserRole, error, onCancel, isEdit, m
   form.email.trim() !== "" &&
   form.email.includes("@") &&
   (
+    passwordlessProvisioning ||
     (isEdit && form.password === "") ||
     isValidNewPassword(form.password)
   );
@@ -113,7 +117,7 @@ function UserForm({ initial, onSave, currentUserRole, error, onCancel, isEdit, m
               />
             </div>
           </div>
-          {!isEdit && (
+          {!isEdit && !passwordlessProvisioning && (
             <div>
               <label className="font-label-md text-on-surface-variant block mb-1">
                 Password <span className="text-error">*</span>
@@ -129,7 +133,7 @@ function UserForm({ initial, onSave, currentUserRole, error, onCancel, isEdit, m
             </div>
           )}
           <div>
-            <p className="mb-3 text-xs text-on-surface-variant">{PASSWORD_POLICY_MESSAGE}</p>
+            <p className="mb-3 text-xs text-on-surface-variant">{passwordlessProvisioning ? "Use the official email address the user will sign in with through Google." : PASSWORD_POLICY_MESSAGE}</p>
             <label className="font-label-md text-on-surface-variant block mb-2">Role <span className="text-error">*</span></label>
             <div className="grid grid-cols-1 gap-2">
               {ROLE_OPTIONS.filter((role) => role.value !== "super_admin" || (isEdit && currentUserRole === "super_admin")).map((role) => (
@@ -420,7 +424,12 @@ export default function UserManagement() {
                 await updateUser(editUser.id, { ...profile, ...(unchanged ? {} : { assignedPrakalpas }) });
               } else {
                 const { prakalpa: _legacy, ...creation } = data;
-                await createUser(creation);
+                if (passwordlessProvisioning) {
+                  const { password: _password, ...googleAccount } = creation;
+                  await createUser(googleAccount);
+                } else {
+                  await createUser(creation);
+                }
               }
 
               await refreshLiveData();

@@ -1,3 +1,4 @@
+import { passwordlessProvisioning } from "../utils/passwordlessProvisioning.js";
 import { isValidNewPassword, PASSWORD_POLICY_MESSAGE } from "../../shared/password-policy.mjs";
 import { body } from "express-validator";
 
@@ -23,6 +24,7 @@ export const createUserValidator = [
     .withMessage("Valid email is required"),
 
   body("password")
+    .if(() => !passwordlessProvisioning())
     .isString().bail()
     .custom(isValidNewPassword)
     .withMessage(PASSWORD_POLICY_MESSAGE),

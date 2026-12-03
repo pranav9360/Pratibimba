@@ -1,3 +1,4 @@
+import { passwordlessProvisioning } from "../utils/passwordlessProvisioning.js";
 import { isValidNewPassword, PASSWORD_POLICY_MESSAGE } from "../../shared/password-policy.mjs";
 import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
@@ -24,9 +25,11 @@ const userSchema = new mongoose.Schema(
       default: "",
     },
 
+    googleSubject: { type: String, select: false },
+
     password: {
       type: String,
-      required: true,
+      required: () => !passwordlessProvisioning(),
       minlength: 8,
       select: false,
     },

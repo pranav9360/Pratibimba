@@ -1,3 +1,4 @@
+import GoogleSignIn from "../components/google-sign-in";
 import { useState } from "react";
 import { Link } from "wouter";
 import pratibimbaLogo from "../assets/pratibimba-logo.jpeg";
@@ -5,7 +6,8 @@ import pratibimbaLogo from "../assets/pratibimba-logo.jpeg";
 const API_URL = `${
   import.meta.env.VITE_API_URL ||
   "https://pratibimba-backend-final.onrender.com/api/v1"
-}/auth/login`;
+}/auth`;
+const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 
 export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
@@ -31,7 +33,7 @@ export default function LoginPage() {
     );
 
     try {
-      const response = await fetch(API_URL, {
+      const response = await fetch(`${API_URL}/login`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -113,6 +115,7 @@ window.location.href = "/dashboard";
         </p>
       </div>
 
+      {googleClientId ? <GoogleSignIn clientId={googleClientId} endpoint={`${API_URL}/google`} /> : (
       <form
         onSubmit={handleSubmit}
         className="space-y-5"
@@ -334,6 +337,7 @@ window.location.href = "/dashboard";
           )}
         </button>
       </form>
+      )}
 
       <div className="mt-8 pt-6 border-t border-outline-variant/30 text-center">
         <p className="font-body-md text-on-surface-variant opacity-70">

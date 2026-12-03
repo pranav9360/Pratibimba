@@ -1,4 +1,5 @@
 import express from "express";
+import requirePasswordAuth from "../middleware/passwordAuthMode.js";
 import { rateLimit } from "express-rate-limit";
 import authenticate from "../middleware/authMiddleware.js";
 import User from "../models/User.js";
@@ -30,7 +31,7 @@ router.post("/support",limited,asyncHandler(async(req,res)=>{
   await sendMail({to:"superadmin@pratibimba.com",cc:recipients.filter(email=>email!=="superadmin@pratibimba.com"),subject:`[Pratibimba Support] ${subject}`,text});
   res.json(new ApiResponse(200,"Your support request was emailed to the administrators."));
 }));
-router.post("/change-password",limited,asyncHandler(async(req,res)=>{
+router.post("/change-password",requirePasswordAuth,limited,asyncHandler(async(req,res)=>{
   await changeOwnPassword(req.user, req.body || {}, req.authClaims);
   res.json(new ApiResponse(200,"Password changed successfully. Sign in again with the new password."));
 }));

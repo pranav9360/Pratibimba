@@ -30,7 +30,7 @@ export const login = async ({ identifier, password }) => {
     throw new AppError("Your account has been deactivated.", 403);
   }
 
-  const passwordMatches = await bcrypt.compare(password, user.password);
+  const passwordMatches = Boolean(user.password) && await bcrypt.compare(password, user.password);
 
 
   if (!passwordMatches) {
@@ -53,6 +53,7 @@ export const forgotPassword = async ({ identifier }, deliver = sendMail) => {
     throw new AppError("An account identifier is required", 400);
   }
   const user = await User.findOne({
+    password: { $type: "string", $ne: "" },
     $or: [
       { email: identifier.toLowerCase() },
       { phone: identifier }
@@ -142,7 +143,7 @@ export const resetPassword = async ({
       ]
     }).select("+password").session(session);
 
-    if (!user) {
+    if (!user?.password) {
       throw new AppError("User not found", 404);
     }
     if (user.active !== true) throw new AppError("Account is inactive", 403);
