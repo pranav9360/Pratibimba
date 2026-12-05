@@ -170,7 +170,7 @@ function UserForm({ initial, onSave, currentUserRole, error, onCancel, isEdit, m
             <div>
               <label className="font-label-md text-on-surface-variant block mb-1">Status</label>
               <div className="flex gap-3 mt-2.5">
-                <button type="button" disabled={ownAdmin} onClick={() => set("active", true)} className={`flex-1 py-2 rounded-lg text-[12px] font-bold border-2 transition-all ${form.active ? "bg-primary/10 text-primary border-primary" : "border-outline-variant text-on-surface-variant hover:border-primary/30"}`}>Active</button>
+                <button type="button" disabled={ownAdmin} onClick={() => set("active", true)} className={`flex-1 py-2 rounded-lg text-[12px] font-bold border-2 transition-all ${form.active ? "bg-green-50 text-green-800 border-green-700" : "border-outline-variant text-on-surface-variant hover:border-green-700/30"}`}>Active</button>
                 <button type="button" disabled={ownAdmin} onClick={() => set("active", false)} className={`flex-1 py-2 rounded-lg text-[12px] font-bold border-2 transition-all ${!form.active ? "bg-error/10 text-error border-error" : "border-outline-variant text-on-surface-variant hover:border-error/30"}`}>Inactive</button>
               </div>
             </div>
@@ -344,8 +344,8 @@ export default function UserManagement() {
                     <span className="font-body-md text-on-surface-variant text-[12px]">{(u.role === "prakalpa_manager" && !u.active && assignmentNames(u).length ? "Historical: " : "") + (assignmentNames(u).join(", ") || (u.role === "prakalpa_manager" ? "Assignments require reconciliation" : "—"))}</span>
                   </td>
                   <td className="px-5 py-3.5">
-                    <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold ${u.active ? "bg-primary/10 text-primary" : "bg-error/10 text-error"}`}>
-                      <span className={`w-1.5 h-1.5 rounded-full ${u.active ? "bg-primary" : "bg-error"}`} />
+                    <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold ${u.active ? "bg-green-50 text-green-800" : "bg-error/10 text-error"}`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${u.active ? "bg-green-700" : "bg-error"}`} />
                       {u.active ? "Active" : "Inactive"}
                     </span>
                   </td>
