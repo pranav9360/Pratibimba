@@ -119,7 +119,10 @@ export type Role =
   | "auditor"
   | "prakalpa_manager";
 
+export type ManagerDesignation = "" | "Pramukh" | "Pradhanacharya";
+
 export interface AppUser {
+  designation?: ManagerDesignation;
   id: string;
   name: string;
   email: string;

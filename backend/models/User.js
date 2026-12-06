@@ -46,6 +46,8 @@ const userSchema = new mongoose.Schema(
       ],
     },
 
+    designation: { type: String, enum: ["", "Pramukh", "Pradhanacharya"], default: "" },
+
     prakalpa: {
       type: String,
       default: "",

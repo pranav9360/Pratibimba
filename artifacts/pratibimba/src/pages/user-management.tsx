@@ -4,7 +4,7 @@ import { PrakalpaAssignments, assignmentNames } from "../components/management/p
 import { FilterToolbar } from "../components/filters/filter-toolbar";
 import { FilterSelect } from "../components/filters/filter-select";
 import { useRef, useState } from "react";
-import { useApp, type AppUser, type Role } from "../context/app-context";
+import { useApp, type AppUser, type ManagerDesignation, type Role } from "../context/app-context";
 import { useEffect } from "react";
 
 import {
@@ -22,6 +22,11 @@ const ROLE_OPTIONS: { value: Role; label: string; color: string }[] = [
   { value: "prakalpa_manager",  label: "Prakalpa Manager",  color: "bg-surface-container text-on-surface-variant border-outline-variant" },
 ];
 
+const ROLE_CHOICES = ROLE_OPTIONS.flatMap(role =>
+  (role.value === "prakalpa_manager" ? ["", "Pramukh", "Pradhanacharya"] as const : [""] as const)
+    .map(designation => ({ ...role, label: designation || role.label, designation }))
+);
+
 function roleMeta(role: Role) {
   return ROLE_OPTIONS.find((r) => r.value === role) ?? ROLE_OPTIONS.find((r) => r.value === "auditor")!;
 }
@@ -34,6 +39,7 @@ type UserFormData = {
   email: string;
   password: string;
   role: Role;
+  designation: ManagerDesignation;
   active: boolean;
   phone: string;
   prakalpa: string;
@@ -46,6 +52,7 @@ const emptyForm = (): UserFormData => ({
   email: "",
   password: "",
   role: "auditor",
+  designation: "",
   active: true,
   phone: "",
   prakalpa: "",
@@ -69,7 +76,14 @@ function UserForm({ initial, onSave, currentUserRole, error, onCancel, isEdit, m
   const ownAdmin = currentUserRole === "admin" && userId === currentUser.id;
   const [form, setForm] = useState(initial);
   const [assignmentsReady, setAssignmentsReady] = useState(false);
-  const set = (k: keyof typeof form, v: string | boolean) => setForm((f) => ({ ...f, [k]: v, ...(k === "role" && v === "prakalpa_manager" && f.role !== "prakalpa_manager" ? { assignedPrakalpas: [] } : {}) }));
+  const set = (k: "name" | "email" | "phone" | "password" | "active" | "replacementManagerId", v: string | boolean) =>
+    setForm(f => ({ ...f, [k]: v }));
+  const selectRole = (role: Role, designation: ManagerDesignation) => setForm(f => ({
+    ...f,
+    role,
+    designation,
+    ...(role === "prakalpa_manager" && f.role !== role ? { assignedPrakalpas: [] } : {}),
+  }));
 
   const unchangedManagerAssignment = isEdit && initial.role === "prakalpa_manager" && form.role === initial.role && form.active === initial.active && JSON.stringify(form.assignedPrakalpas) === JSON.stringify(initial.assignedPrakalpas);
   const valid =
@@ -136,11 +150,12 @@ function UserForm({ initial, onSave, currentUserRole, error, onCancel, isEdit, m
             <p className="mb-3 text-xs text-on-surface-variant">{passwordlessProvisioning ? "Use the official email address the user will sign in with through Google." : PASSWORD_POLICY_MESSAGE}</p>
             <label className="font-label-md text-on-surface-variant block mb-2">Role <span className="text-error">*</span></label>
             <div className="grid grid-cols-1 gap-2">
-              {ROLE_OPTIONS.filter((role) => role.value !== "super_admin" || (isEdit && currentUserRole === "super_admin")).map((role) => (
-                <button key={role.value} type="button" disabled={ownAdmin} onClick={() => set("role", role.value)}
-                  className={`flex items-center gap-3 rounded-lg border-2 px-4 py-3 text-left ${form.role === role.value ? role.color + " border-current" : "border-outline-variant"}`}>
+              {ROLE_CHOICES.filter((role) => role.value !== "super_admin" || (isEdit && currentUserRole === "super_admin")).map((role) => (
+                <button key={role.label} type="button" disabled={ownAdmin} onClick={() => selectRole(role.value, role.designation)}
+                  aria-pressed={form.role === role.value && form.designation === role.designation}
+                  className={`flex items-center gap-3 rounded-lg border-2 px-4 py-3 text-left ${form.role === role.value && form.designation === role.designation ? role.color + " border-current" : "border-outline-variant"}`}>
                   <span className="font-label-md text-[13px] font-bold">{role.label}</span>
-                  {form.role === role.value && <span className="material-symbols-outlined ml-auto text-[18px]">check_circle</span>}
+                  {form.role === role.value && form.designation === role.designation && <span className="material-symbols-outlined ml-auto text-[18px]">check_circle</span>}
                 </button>
               ))}
             </div>
@@ -338,7 +353,7 @@ export default function UserManagement() {
                     <span className="font-body-md text-on-surface-variant text-[12px]">{u.email}</span>
                   </td>
                   <td className="px-5 py-3.5">
-                    <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${meta.color}`}>{meta.label}</span>
+                    <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${meta.color}`}>{u.role === "prakalpa_manager" ? u.designation || meta.label : meta.label}</span>
                   </td>
                   <td className="px-5 py-3.5">
                     <span className="font-body-md text-on-surface-variant text-[12px]">{(u.role === "prakalpa_manager" && !u.active && assignmentNames(u).length ? "Historical: " : "") + (assignmentNames(u).join(", ") || (u.role === "prakalpa_manager" ? "Assignments require reconciliation" : "—"))}</span>
@@ -404,6 +419,7 @@ export default function UserManagement() {
                   email: editUser.email,
                   password: "",
                   role: editUser.role,
+                  designation: editUser.role === "prakalpa_manager" ? editUser.designation ?? "" : "",
                   phone: editUser.phone ?? "",
                   prakalpa: editUser.prakalpa ?? "",
                   assignedPrakalpas: assignmentNames(editUser),

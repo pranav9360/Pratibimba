@@ -13,10 +13,10 @@ import { prepareManagerAssignments, managerMutationRequested, validateManagerMut
 import { markPasswordChanged } from "../utils/passwordSessions.js";
 
 const EDITABLE_FIELDS = new Set([
-  "name", "email", "password", "role", "phone", "prakalpa", "assignedPrakalpas", "active",
+  "name", "email", "password", "role", "designation", "phone", "prakalpa", "assignedPrakalpas", "active",
 ]);
 const PUBLIC_FIELDS = [
-  "_id", "id", "name", "email", "role", "phone", "prakalpa", "assignedPrakalpas",
+  "_id", "id", "name", "email", "role", "designation", "phone", "prakalpa", "assignedPrakalpas",
   "active", "createdAt", "updatedAt", "createdDate",
 ];
 const publicUser = (user) => Object.fromEntries(
@@ -34,6 +34,9 @@ const editableData = (data) => {
     if (data[key] !== undefined && typeof data[key] !== "string") {
       throw new AppError("User text fields must be strings", 400);
     }
+  }
+  if (data.designation !== undefined && !["", "Pramukh", "Pradhanacharya"].includes(data.designation)) {
+    throw new AppError("Invalid Prakalpa Manager designation", 400);
   }
   if (passwordlessProvisioning() && data.password !== undefined) {
     throw new AppError("Google accounts do not use a Pratibimba password.", 400);
@@ -55,6 +58,7 @@ const validateRole = async (roleName, session) => {
 };
 const accountSnapshot = (user) => ({
   role: user.role,
+  designation: user.designation ?? "",
   active: user.active,
   name: user.name,
   email: user.email,
@@ -140,6 +144,9 @@ export const createUser = async (data, currentUser = null) => {
   return withAccountMutation(currentUser, async (actor, session) => {
     const existing = await User.findOne({ email: fields.email.toLowerCase() }).session(session);
     if (existing) throw new AppError("Email already exists", 409);
+    if (fields.role !== "prakalpa_manager" && fields.designation) {
+      throw new AppError("Designation requires the Prakalpa Manager role", 400);
+    }
     const assignmentFields = prepareManagerAssignments(fields);
     await validateRole(fields.role, session);
     if (!fields.phone?.trim()) delete fields.phone;
@@ -173,6 +180,9 @@ export const updateUser = async (id, data, currentUser = null) => {
     const previousAssignment = { _id: target._id, role: target.role, active: target.active,
       prakalpa: target.prakalpa, assignedPrakalpas: [...(target.assignedPrakalpas || [])] };
     const nextRole = fields.role ?? target.role;
+    if (nextRole !== "prakalpa_manager" && fields.designation) {
+      throw new AppError("Designation requires the Prakalpa Manager role", 400);
+    }
     const nextActive = fields.active ?? target.active;
     if ((target.role === "super_admin" || nextRole === "super_admin") && actor.role !== "super_admin") {
       throw new AppError("Only a Superadmin can modify or assign a Superadmin account.", 403);
@@ -185,6 +195,7 @@ export const updateUser = async (id, data, currentUser = null) => {
     }
     const before = accountSnapshot(target);
     for (const [key, value] of Object.entries(safeFields)) target[key] = value;
+    if (nextRole !== "prakalpa_manager" && target.designation) target.designation = "";
     if (fields.password !== undefined) markPasswordChanged(target);
     await target.save({ session });
     const transfer = await transferReleasedAssignments(previousAssignment, target, replacementManagerId, session);
