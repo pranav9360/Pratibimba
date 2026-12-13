@@ -6,7 +6,7 @@ import { resolvePrakalpaManager, managerDirectory } from "./prakalpaIdentity.js"
 import AppError from "../utils/AppError.js";
 import { withManagementMutation as withAdministrativeMutation } from "./administrativeMutation.js";
 import { organizationalFields } from "./organizationalFields.js";
-import { managerAssignments, authorizedManagerPrakalpas, readAssignmentState, validateAssignmentState } from "./managerAssignments.js";
+import { hasManagerRole, managerRoleFilter, managerAssignments, authorizedManagerPrakalpas, readAssignmentState, validateAssignmentState } from "./managerAssignments.js";
 import { recordActivity, userActivityTarget } from "./activityLogService.js";
 
 const editable = (data, creating = false) => {
@@ -32,9 +32,9 @@ const assignmentSnapshot = user => ({ role: user.role, active: user.active,
   prakalpa: user.prakalpa || "", assignedPrakalpas: [...(user.assignedPrakalpas || [])] });
 const assignManager = async (name, managerId, actor, session) => {
   const selected = await User.findById(managerId).session(session);
-  if (!selected || selected.role !== "prakalpa_manager" || selected.active !== true) throw new AppError("Select an existing active Prakalpa Manager.", 400);
+  if (!selected || !hasManagerRole(selected) || selected.active !== true) throw new AppError("Select an existing active Prakalpa Manager.", 400);
   const affectedManagers = new Set([String(selected._id)]);
-  const managers = await User.find({ role: "prakalpa_manager", active: true }).session(session);
+  const managers = await User.find({ ...managerRoleFilter, active: true }).session(session);
   for (const manager of managers) {
     const isSelected = String(manager._id) === String(selected._id);
     if (!isSelected && ![manager.prakalpa, ...(manager.assignedPrakalpas || [])].includes(name)) continue;

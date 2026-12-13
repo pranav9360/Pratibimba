@@ -168,6 +168,7 @@ const reportSchema = new mongoose.Schema(
         "sent_to_prakalpa",
         "action_submitted",
         "returned_to_prakalpa",
+        "action_verified",
         "verified_closed",
       ],
       default: "coordinator_generated",

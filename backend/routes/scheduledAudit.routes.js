@@ -5,6 +5,7 @@ import authorize from "../middleware/authorize.js";
 
 import {
   getCompletionEligibility,
+  getScheduledAuditAreaOptions,
   getScheduledAudits,
   getScheduledAuditById,
   updateScheduledAudit,
@@ -18,7 +19,18 @@ import {
   updateScheduledAuditValidator,
 } from "../validators/scheduleAuditValidator.js";
 
+import asyncHandler from "../middleware/asyncHandler.js";
+import ApiResponse from "../utils/ApiResponse.js";
+import { getSchedulingAuditees } from "../services/schedulingAuditees.js";
+import { getScheduledAuditById as findAuditForAuditees } from "../services/scheduledAuditService.js";
+
 const router = express.Router();
+
+router.get("/:id/auditees", authenticate, authorize("admin", "audit_coordinator", "auditor"), asyncHandler(async (req, res) => {
+  const audit = await findAuditForAuditees(req.params.id, req.user);
+  const assignments = await getSchedulingAuditees(audit, { includeLocationAreas: true });
+  res.json(new ApiResponse(200, "Scheduling auditees", assignments));
+}));
 
 router.get(
   "/",
@@ -34,12 +46,15 @@ router.get(
   getScheduledAuditById
 );
 
+router.get("/:id/area-options", authenticate, authorize("admin", "audit_coordinator", "auditor"), getScheduledAuditAreaOptions);
+
 router.put(
   "/:id",
   authenticate,
   authorize(
     "admin",
-    "audit_coordinator"
+    "audit_coordinator",
+    "auditor"
   ),
   updateScheduledAuditValidator,
   updateScheduledAudit

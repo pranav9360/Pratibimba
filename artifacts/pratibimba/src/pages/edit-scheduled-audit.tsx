@@ -1,3 +1,6 @@
+import { AuditTeamFields, auditTeamReady, type AuditTeamMember, type ExternalAuditor } from "../components/audit-team-fields";
+import { SchedulingAuditeePreview } from "../components/scheduling-auditee-preview";
+import { ScheduledAuditAreaFields } from "../components/scheduled-audit-area-fields";
 import { useEffect, useState } from "react";
 import { useLocation, useRoute } from "wouter";
 
@@ -11,10 +14,6 @@ import {
   getScheduledAuditById,
   updateScheduledAudit,
 } from "../services/scheduledAuditService";
-
-import {
-  updateAuditPlan,
-} from "../services/auditPlanService";
 
 function toInputDate(value?: string) {
   if (!value) return "";
@@ -41,7 +40,7 @@ export default function EditScheduledAuditPage() {
 
   const {
     auditors,
-    leadAuditorProfiles,
+    coordinatorUsers,
   } = useApp();
 
   const id =
@@ -55,6 +54,7 @@ export default function EditScheduledAuditPage() {
       null
     );
 
+  const [auditAreas, setAuditAreas] = useState<string[]>([]);
   const [
     startDate,
     setStartDate,
@@ -70,15 +70,15 @@ export default function EditScheduledAuditPage() {
     setCoordinator,
   ] = useState("");
 
-  const [
-    selectedAuditors,
-    setSelectedAuditors,
-  ] = useState<string[]>([]);
+  const [members, setMembers] = useState<AuditTeamMember[]>([]);
+  const [external, setExternal] = useState<ExternalAuditor[]>([]);
 
   const [
     leadAuditor,
     setLeadAuditor,
   ] = useState("");
+
+  const additionalMembers = members.filter(member => member.name !== leadAuditor);
 
   const [
     loading,
@@ -112,6 +112,7 @@ export default function EditScheduledAuditPage() {
           );
 
         setAudit(data);
+        setAuditAreas(data.auditAreas || []);
 
         setStartDate(
           toInputDate(
@@ -130,9 +131,9 @@ export default function EditScheduledAuditPage() {
             ""
         );
 
-        setSelectedAuditors(
-          data.auditors || []
-        );
+        setMembers(data.teamAssignments?.length ? data.teamAssignments :
+          (data.auditors || []).filter(name => name !== data.leadAuditor).map(name => ({ name, auditAreas: data.auditAreas || [] })));
+        setExternal(data.externalAuditors || []);
 
         setLeadAuditor(
           data.leadAuditor || ""
@@ -153,22 +154,6 @@ export default function EditScheduledAuditPage() {
     }
   }, [id]);
 
-  const toggleAuditor = (
-    name: string
-  ) => {
-    setSelectedAuditors(
-      (current) =>
-        current.includes(name)
-          ? current.filter(
-              (a) =>
-                a !== name
-            )
-          : [
-              ...current,
-              name,
-            ]
-    );
-  };
 
   const handleSave =
     async () => {
@@ -230,30 +215,13 @@ export default function EditScheduledAuditPage() {
         return;
       }
 
+      if (audit.auditAreas?.length && !auditAreas.length) {
+        setError("Select at least one audit area for this visit.");
+        return;
+      }
+
       try {
         setSaving(true);
-
-        /*
-         * Master planning fields update through AuditPlan.
-         */
-        await updateAuditPlan(
-          audit.auditPlan,
-          {
-            auditPlannedDate:
-              startDate,
-
-            auditCoordinator:
-              coordinator,
-
-            auditors:
-              selectedAuditors,
-          }
-        );
-
-        /*
-         * Scheduled execution-specific End Date
-         * updates ScheduledAudit.
-         */
         await updateScheduledAudit(
           id,
           {
@@ -261,9 +229,11 @@ export default function EditScheduledAuditPage() {
             endDate,
             auditCoordinator:
               coordinator,
-            auditors:
-              selectedAuditors,
+            auditors: additionalMembers.map(member => member.name),
+            teamAssignments: additionalMembers,
+            externalAuditors: external,
             leadAuditor,
+            ...(auditAreas.length ? { auditAreas } : {}),
           }
         );
 
@@ -454,6 +424,9 @@ export default function EditScheduledAuditPage() {
             </div>
           )}
 
+          <ScheduledAuditAreaFields audit={audit} startDate={startDate} selected={auditAreas} onChange={setAuditAreas} disabled={saving} />
+          <SchedulingAuditeePreview source="scheduled-audits" id={audit.id || audit._id || ""} auditAreas={auditAreas} />
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
 
             <div>
@@ -566,88 +539,16 @@ export default function EditScheduledAuditPage() {
 
           </div>
 
-          <div>
-
-            <label className="font-label-md block mb-2 text-on-surface-variant">
-              Auditors
-            </label>
-
-            <div className="flex flex-wrap gap-2">
-
-              {auditors.map(
-                (name) => (
-                  <button
-                    key={
-                      name
-                    }
-                    type="button"
-                    disabled={
-                      saving
-                    }
-                    onClick={() =>
-                      toggleAuditor(
-                        name
-                      )
-                    }
-                    className={`px-3 py-2 rounded-lg border-2 text-sm font-medium transition-all ${
-                      selectedAuditors.includes(
-                        name
-                      )
-                        ? "bg-primary text-white border-primary"
-                        : "bg-white text-on-surface-variant border-outline-variant"
-                    }`}
-                  >
-                    {name}
-                  </button>
-                )
-              )}
-
-            </div>
-
-          </div>
-
-          
-            <div>
-              <label
-                htmlFor="lead-auditor"
-                className="font-label-md block mb-2 text-on-surface-variant"
-              >
-                Lead Auditor
-              </label>
-
-              <select
-                id="lead-auditor"
-                value={leadAuditor}
-                onChange={(e) =>
-                  setLeadAuditor(
-                    e.target.value
-                  )
-                }
-                disabled={
-                  saving
-                }
-                className="w-full border border-outline-variant rounded-lg px-3 py-2.5 bg-white text-on-surface disabled:opacity-60 disabled:cursor-not-allowed"
-              >
-                <option value="">
-                  Select Lead Auditor
-                </option>
-
-                {leadAuditorProfiles.map(
-                  (profile) => (
-                    <option
-                      key={profile.name}
-                      value={profile.name}
-                    >
-                      {profile.name}
-                    </option>
-                  )
-                )}
-              </select>
-
-              <p className="text-xs text-on-surface-variant mt-2">
-                Lead Auditor is assigned independently from the Auditor team.
-              </p>
-            </div>
+          <label className="block text-sm font-semibold">Lead Auditor
+            <select value={leadAuditor} onChange={event => setLeadAuditor(event.target.value)} disabled={saving}
+              className="mt-1 w-full rounded-lg border border-outline-variant bg-white p-3">
+              <option value="">Select Lead Auditor</option>
+              {[...new Set([audit.leadAuditor, ...auditors, ...coordinatorUsers.map(person => person.name)].filter(Boolean))].map(name =>
+                <option key={name}>{name}</option>)}
+            </select>
+          </label>
+          <AuditTeamFields areas={auditAreas} available={auditors.filter(name => name !== leadAuditor)}
+            members={additionalMembers} setMembers={setMembers} external={external} setExternal={setExternal} disabled={saving} />
 
 <div>
 
@@ -707,7 +608,7 @@ export default function EditScheduledAuditPage() {
               handleSave
             }
             disabled={
-              saving
+              saving || !auditTeamReady(additionalMembers, external, auditAreas)
             }
             className="px-5 py-2.5 bg-primary text-white rounded-lg font-bold disabled:opacity-60"
           >

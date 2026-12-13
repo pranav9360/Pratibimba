@@ -22,7 +22,7 @@ const restore = () => { for (const [object, key, value] of saved.splice(0).rever
 const id = () => new mongoose.Types.ObjectId().toString();
 const query = read => ({ select() { return this; }, session() { return this; }, sort() { return this; },
   lean() { return this; }, then(ok, bad) { return Promise.resolve(typeof read === "function" ? read() : read).then(ok, bad); } });
-const match = (value, filter) => Object.entries(filter).every(([key, expected]) => expected?.$in
+const match = (value, filter) => Object.entries(filter).every(([key, expected]) => key === "$or" ? expected.some(condition => match(value, condition)) : expected?.$in
   ? expected.$in.includes(value[key]) : value[key] === expected);
 const document = data => ({ ...data, async save() { return this; } });
 let users, projects, locations, logs, tail, actor, manager, other, failLocation;

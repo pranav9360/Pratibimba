@@ -28,6 +28,12 @@ const auditPlanSchema =
         trim: true,
       },
 
+      leadAuditorId: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+      leadAuditor: { type: String, trim: true },
+
+      planningYear: { type: Number, min: 2023, max: 2040 },
+      planningQuarter: { type: Number, enum: [1, 2, 3, 4] },
+
       auditPlannedDate: {
         type: Date,
         required: true,

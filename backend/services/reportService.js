@@ -1,8 +1,9 @@
+import { buildReportDocument } from "./reportPdfTemplate.js";
 import { withAuditWrite } from './legacyAuditWriteBarrier.js';
 import { assertAuditEndReached, assertScheduledAuditOutcome } from './scheduledAuditOutcome.js';
 import { activeActionProofFiles } from "../../shared/evidence-status.mjs";
 import PDFDocument from "pdfkit";
-import { authorizedManagerPrakalpas } from "./managerAssignments.js";
+import { authorizedManagerPrakalpas, managerAssignments } from "./managerAssignments.js";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import Report from "../models/Report.js";
@@ -468,198 +469,7 @@ export const getReportById = async (
 // doc.end() — callers decide how to consume the stream (pipe straight
 // to an HTTP response for download, or collect it into a Buffer for
 // an email attachment).
-const buildReportDocument = (report) => {
-  const doc = new PDFDocument({
-    size: "A4", margin: 52, margins: {top: 116, bottom: 70, left: 56, right: 56},
-    bufferPages: true,
-  });
-  const assetsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../assets");
-  const paintPage = () => {
-    const {width,height} = doc.page;
-    doc.save();
-    doc.lineWidth(0.85).strokeColor("#aeb9c0").rect(24,24,width-48,height-48).stroke();
-    doc.image(path.join(assetsDir,"pratibimba-report.png"),42,31,{fit:[98,68]});
-    doc.image(path.join(assetsDir,"rashtrotthana-report.png"),width-218,39,{fit:[174,52],align:"right"});
-    doc.moveTo(42,105).lineTo(width-42,105).lineWidth(0.75).strokeColor("#aeb9c0").stroke();
-    doc.moveTo(42,height-52).lineTo(width-42,height-52).lineWidth(.6).strokeColor("#cbd5e1").stroke();
-    const savedBottom = doc.page.margins.bottom;
-    doc.page.margins.bottom = 30;
-    doc.font("Helvetica").fontSize(8).fillColor("#64748b").text("PRATIBIMBA  |  Internal Quality Audit",46,height-46,{lineBreak:false});
-    doc.page.margins.bottom = savedBottom;
-    doc.restore();
-    doc.x = 56; doc.y = 116;
-  };
-  paintPage();
-  doc.on("pageAdded",paintPage);
-  doc.fillColor("#203440");
 
-  doc.info.Title = `Audit Report - ${report.iqrNumber}`;
-  doc.info.Author = "Pratibimba Audit Management System";
-
-  doc.fontSize(20)
-    .font("Helvetica-Bold")
-    .text("INTERNAL QUALITY AUDIT REPORT", {
-      align: "center",
-    });
-
-  doc.moveDown(0.5);
-
-  doc.fontSize(12)
-    .font("Helvetica-BoldOblique")
-    .text(report.iqrNumber, {
-      align: "center",
-    });
-
-  doc.moveDown(1);
-
-  const addField = (label, value) => {
-    doc
-      .fontSize(10.5)
-      .font("Helvetica-BoldOblique")
-      .text(`${label}: `, {
-        continued: true,
-      })
-      .font("Helvetica")
-      .fontSize(10.5)
-      .text(value || "—");
-
-    doc.moveDown(0.52);
-  };
-
-  addField("IQA Number", report.iqaNumber);
-  if (Array.isArray(report.proofFiles) && report.proofFiles.length) {
-    addField("Evidence attachments", `${report.proofFiles.length} stored file reference(s). Access authenticated originals through the finding in Pratibimba.`);
-    report.proofFiles.forEach((file, i) => addField(`Evidence ${i + 1}`, String(file)));
-  }
-  addField("Prakalpa", report.prakalpa);
-  addField("Location", report.location);
-  addField("Sublocation", report.sublocation);
-  addField("Audit Coordinator", report.auditCoordinator);
-  addField(
-    "Auditors",
-    Array.isArray(report.auditors)
-      ? report.auditors.join(", ")
-      : ""
-  );
-  addField(
-    "Prakalpha Pramukh",
-    report.prakalphaPramukh
-  );
-  addField(
-    "Audit Areas",
-    Array.isArray(report.auditAreas)
-      ? report.auditAreas.join(", ")
-      : ""
-  );
-  addField("Purpose", report.purpose);
-  addField(
-    "Visit Date",
-    report.visitDate
-      ? new Date(report.visitDate).toLocaleDateString()
-      : ""
-  );
-  addField("Visit Time", report.visitTime);
-  addField("Status", report.status);
-  addField(
-    "Report Created",
-    report.reportCreatedOn
-      ? new Date(report.reportCreatedOn).toLocaleString()
-      : ""
-  );
-
-  doc.moveDown(1);
-
-  doc
-    .fontSize(13.5)
-    .font("Helvetica-BoldOblique")
-    .text("Finding");
-
-  doc.moveDown(0.5);
-
-  doc
-    .fontSize(10)
-    .font("Helvetica")
-    .text(report.findings || "—", {
-      lineGap: 4,
-    });
-
-  doc.moveDown(1);
-
-  doc
-    .fontSize(13.5)
-    .font("Helvetica-BoldOblique")
-    .text("Classification");
-
-  doc.moveDown(0.35);
-
-  doc
-    .fontSize(10)
-    .font("Helvetica")
-    .text(
-      report.severity === "non_conformance"
-        ? "Non-Conformance"
-        : "Open for Improvement"
-    );
-
-  if (report.actionTaken) {
-    doc.moveDown(1);
-
-    doc
-      .fontSize(13.5)
-    .font("Helvetica-BoldOblique")
-    .text("Action Taken");
-
-    doc.moveDown(0.5);
-
-    doc
-      .fontSize(10)
-      .font("Helvetica")
-      .text(report.actionTaken, {
-        lineGap: 4,
-      });
-  }
-
-  if (report.completionRemarks) {
-    doc.moveDown(1);
-
-    doc
-      .fontSize(13.5)
-    .font("Helvetica-BoldOblique")
-    .text("Completion Remarks");
-
-    doc.moveDown(0.5);
-
-    doc
-      .fontSize(10)
-      .font("Helvetica")
-      .text(report.completionRemarks, {
-        lineGap: 4,
-      });
-  }
-
-  if (report.closedBy || report.closedAt) {
-    doc.moveDown(1);
-
-    doc
-      .fontSize(13.5)
-    .font("Helvetica-BoldOblique")
-    .text("Closure");
-
-    doc.moveDown(0.35);
-
-    addField("Closed By", report.closedBy);
-    addField(
-      "Closed At",
-      report.closedAt
-        ? new Date(report.closedAt).toLocaleString()
-        : ""
-    );
-  }
-
-  doc.moveDown(0.5);
-
-  return doc;
-};
 
 // Streams the PDF for direct browser download (unchanged behaviour).
 export const generateReportPDF = async (
@@ -721,7 +531,7 @@ export const buildReportEmailDraft = (report) => {
   const classification =
     report.severity === "non_conformance"
       ? "Non-Conformance"
-      : "Open for Improvement";
+      : "Opportunity for Improvement";
 
   const visitDate = report.visitDate
     ? new Date(report.visitDate).toLocaleDateString("en-IN")
@@ -1465,7 +1275,7 @@ export const updateReport = async (
   if (report.workflowStatus === "verified_closed" || report.status === "closed") {
     throw new AppError("A closed IQR cannot be edited.", 409);
   }
-  if (report.workflowStatus === "action_submitted") {
+  if (["action_submitted", "action_verified"].includes(report.workflowStatus)) {
     throw new AppError("Review the submitted action first; return it before editing and resharing.", 409);
   }
   const changed = (data.findings !== undefined && data.findings !== report.findings) ||
@@ -1542,6 +1352,10 @@ const getCoordinatorVerificationReport = async (
     );
   }
 
+  if (currentUser.additionalManager && managerAssignments(currentUser).includes(normalizeIdentity(audit.prakalpa))) {
+    throw new AppError("Another coordinator must verify corrective action for your assigned Prakalpa.", 403);
+  }
+
   return {
     report,
     audit,
@@ -1597,6 +1411,7 @@ export const returnReportToPrakalpa = async (
   report.coordinatorVerificationRemarks =
     remarks;
 
+  report.$where = { workflowStatus: "action_submitted", status: "open" };
   report.workflowStatus =
     "returned_to_prakalpa";
   // A returned IQR must be reshared; other IQRs in the audit retain their own status.
@@ -1633,7 +1448,7 @@ export const returnReportToPrakalpa = async (
 
 
 // ------------------------------------------------------------
-// Verify corrective action and formally close IQR
+// Verify corrective action for Prakalpa closure
 // ------------------------------------------------------------
 
 export const verifyAndCloseReport = async (
@@ -1653,7 +1468,7 @@ export const verifyAndCloseReport = async (
     "action_submitted"
   ) {
     throw new AppError(
-      "Only a submitted corrective action can be verified and closed.",
+      "Only a submitted corrective action can be verified.",
       409
     );
   }
@@ -1684,41 +1499,40 @@ export const verifyAndCloseReport = async (
   report.verifiedAt =
     now;
 
-  report.workflowStatus =
-    "verified_closed";
-
-  /*
-   * Preserve compatibility with the existing report lifecycle.
-   */
-  report.status =
-    "closed";
-
-  report.closedBy =
-    verifier;
-
-  report.closedAt =
-    now;
-
-  report.reportClosedOn =
-    now;
-
-  appendReportWorkflowHistory(
-    report,
-    {
-      action:
-        "verified_closed",
-      fromStatus:
-        "action_submitted",
-      toStatus:
-        "verified_closed",
-      currentUser,
-      remarks,
-      performedAt:
-        now,
-    }
-  );
-
+  report.$where = { workflowStatus: "action_submitted", status: "open" };
+  report.workflowStatus = "action_verified";
+  appendReportWorkflowHistory(report, {
+    action: "action_verified",
+    fromStatus: "action_submitted",
+    toStatus: "action_verified",
+    currentUser,
+    remarks,
+    performedAt: now,
+  });
   await report.save();
+  return report;
+};
 
+export const closeVerifiedReport = async (id, currentUser) => {
+  const { report } = await getPrakalpaActionReport(id, currentUser);
+  if (report.status !== "open" || report.workflowStatus !== "action_verified" || !report.verifiedAt) {
+    throw new AppError("The Audit Coordinator must verify the corrective action before closure.", 409);
+  }
+
+  const now = new Date();
+  report.$where = { workflowStatus: "action_verified", status: "open" };
+  report.workflowStatus = "verified_closed";
+  report.status = "closed";
+  report.closedBy = normalizeIdentity(currentUser.name) || normalizeIdentity(currentUser.email);
+  report.closedAt = now;
+  report.reportClosedOn = now;
+  appendReportWorkflowHistory(report, {
+    action: "verified_closed",
+    fromStatus: "action_verified",
+    toStatus: "verified_closed",
+    currentUser,
+    performedAt: now,
+  });
+  await report.save();
   return report;
 };

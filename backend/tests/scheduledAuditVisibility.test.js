@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import User from "../models/User.js";
+import Prakalpa from "../models/Prakalpa.js";
 import ScheduledAudit from "../models/ScheduledAudit.js";
 import {
   getScheduledAudits,
@@ -11,6 +13,7 @@ import {
 const audits = [
   {
     _id: "ordinary-audit",
+    prakalpa: "Maintenance",
     auditors: ["Auditor One", "Shared Auditor"],
     leadAuditor: "Lead One",
     auditCoordinator: "Coordinator One",
@@ -36,6 +39,9 @@ const matchesFilter = (audit, filter) =>
         matchesFilter(audit, condition)
       );
     }
+
+    if (key === "$and") return value.every(condition => matchesFilter(audit, condition));
+    if (value?.$in) return value.$in.includes(audit[key]);
 
     if (key === "auditors") {
       return audit.auditors.includes(value);
@@ -143,7 +149,7 @@ test("Lead Auditor cannot see another Lead Auditor's audit unless also assigned"
   });
 });
 
-test("Coordinator and Prakalpa Manager visibility remain unchanged", async () => {
+test("Coordinators see their audits and Managers see only their assigned Prakalpas", async () => {
   await withMockedAuditQueries(async () => {
     const coordinator = {
       name: "Coordinator One",
@@ -159,14 +165,26 @@ test("Coordinator and Prakalpa Manager visibility remain unchanged", async () =>
     );
 
     const manager = {
+      _id: "manager",
       name: "Project Manager",
       role: "prakalpa_manager",
+      active: true,
+      assignedPrakalpas: ["Maintenance"],
     };
-    assert.deepEqual(await getScheduledAudits({}, manager), []);
-    await assert.rejects(
-      getScheduledAuditById("ordinary-audit", manager),
-      { statusCode: 404 }
-    );
+    const query = records => ({ select() { return this; }, lean: async () => records });
+    const originalUsers = User.find;
+    const originalProjects = Prakalpa.find;
+    User.find = () => query([manager]);
+    Prakalpa.find = () => query([{ name: "Maintenance" }]);
+    try {
+      assert.deepEqual((await getScheduledAudits({}, manager)).map(audit => audit._id), ["ordinary-audit"]);
+      assert.deepEqual(await getScheduledAudits({ prakalpa: "Other" }, manager), []);
+      await assert.rejects(getScheduledAuditById("lead-only-audit", manager), { statusCode: 404 });
+      assert.equal((await getScheduledAuditById("ordinary-audit", manager))._id, "ordinary-audit");
+    } finally {
+      User.find = originalUsers;
+      Prakalpa.find = originalProjects;
+    }
   });
 });
 

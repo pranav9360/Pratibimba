@@ -16,6 +16,7 @@ export const createAuditPlanValidator = [
     ),
 
   body("auditPlannedDate")
+    .if((_value, { req }) => req.body.planningYear === undefined && req.body.planningQuarter === undefined)
     .notEmpty()
     .withMessage(
       "Audit date is required"

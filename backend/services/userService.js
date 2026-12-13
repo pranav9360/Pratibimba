@@ -1,3 +1,4 @@
+import AuditPlan from "../models/AuditPlan.js";
 import { passwordlessProvisioning } from "../utils/passwordlessProvisioning.js";
 import { isValidNewPassword, PASSWORD_POLICY_MESSAGE } from "../../shared/password-policy.mjs";
 import User from "../models/User.js";
@@ -9,14 +10,14 @@ import {
   assertSupportedRole,
 } from "./userRolePolicy.js";
 import { assertManagementAdmin, withManagementMutation as withAccountMutation } from "./administrativeMutation.js";
-import { prepareManagerAssignments, managerMutationRequested, validateManagerMutation, transferReleasedAssignments } from "./managerAssignments.js";
+import { prepareManagerAssignments, managerMutationRequested, validateManagerMutation, transferReleasedAssignments, hasManagerRole } from "./managerAssignments.js";
 import { markPasswordChanged } from "../utils/passwordSessions.js";
 
 const EDITABLE_FIELDS = new Set([
-  "name", "email", "password", "role", "designation", "phone", "prakalpa", "assignedPrakalpas", "active",
+  "name", "email", "password", "role", "designation", "additionalCoordinator", "additionalManager", "coordinatorAuditAreas", "phone", "prakalpa", "assignedPrakalpas", "active",
 ]);
 const PUBLIC_FIELDS = [
-  "_id", "id", "name", "email", "role", "designation", "phone", "prakalpa", "assignedPrakalpas",
+  "_id", "id", "name", "email", "role", "designation", "additionalCoordinator", "additionalManager", "coordinatorAuditAreas", "phone", "prakalpa", "assignedPrakalpas",
   "active", "createdAt", "updatedAt", "createdDate",
 ];
 const publicUser = (user) => Object.fromEntries(
@@ -26,6 +27,15 @@ const editableData = (data) => {
   if (!data || typeof data !== "object" || Array.isArray(data)) throw new AppError("Invalid user data", 400);
   if (Object.keys(data).some((key) => !EDITABLE_FIELDS.has(key))) {
     throw new AppError("Unsupported user field", 400);
+  }
+  if (data.coordinatorAuditAreas !== undefined && (!Array.isArray(data.coordinatorAuditAreas) || data.coordinatorAuditAreas.some(area => typeof area !== "string" || !area.trim()))) {
+    throw new AppError("Coordinator audit areas must be an array of area names", 400);
+  }
+  if (data.additionalCoordinator !== undefined && typeof data.additionalCoordinator !== "boolean") {
+    throw new AppError("Additional coordinator access must be a boolean", 400);
+  }
+  if (data.additionalManager !== undefined && typeof data.additionalManager !== "boolean") {
+    throw new AppError("Additional manager access must be a boolean", 400);
   }
   if (data.active !== undefined && typeof data.active !== "boolean") {
     throw new AppError("Active must be a boolean", 400);
@@ -58,6 +68,9 @@ const validateRole = async (roleName, session) => {
 };
 const accountSnapshot = (user) => ({
   role: user.role,
+  additionalCoordinator: user.additionalCoordinator ?? false,
+  additionalManager: user.additionalManager ?? false,
+  coordinatorAuditAreas: [...(user.coordinatorAuditAreas ?? [])],
   designation: user.designation ?? "",
   active: user.active,
   name: user.name,
@@ -116,12 +129,15 @@ export const getAuditorDirectory = async () => {
 };
 
 export const getAuditPersonDirectory = async (actor) => {
-  if (actor?.active !== true || !["super_admin", "admin", "audit_coordinator"].includes(actor.role)) {
+  if (actor?.active !== true || !["super_admin", "admin", "audit_coordinator", "auditor"].includes(actor.role)) {
     throw new AppError("Not authorized to view the audit-person directory", 403);
   }
-  const people = await User.find({ active: true, role: { $in: ["auditor", "audit_coordinator"] } })
+  if (actor.role === "auditor" && !await AuditPlan.exists({
+    leadAuditorId: actor._id, status: { $in: ["pending", "scheduled"] },
+  })) return [];
+  const people = await User.find({ active: true, $or: [{ role: { $in: ["auditor", "audit_coordinator"] } }, { role: "admin", additionalCoordinator: true }] })
     .select("_id name role").sort({ name: 1 }).lean();
-  return people.map(({ _id, name, role }) => ({ _id, name, role }));
+  return people.map(({ _id, name, role }) => ({ _id, name, role: role === "admin" ? "audit_coordinator" : role }));
 };
 
 export const getUserById = async (id, actor) => {
@@ -144,14 +160,19 @@ export const createUser = async (data, currentUser = null) => {
   return withAccountMutation(currentUser, async (actor, session) => {
     const existing = await User.findOne({ email: fields.email.toLowerCase() }).session(session);
     if (existing) throw new AppError("Email already exists", 409);
-    if (fields.role !== "prakalpa_manager" && fields.designation) {
+    if (fields.additionalCoordinator && (fields.role !== "admin" || actor.role !== "super_admin")) {
+      throw new AppError("Only Superadmin can grant Audit Coordinator access to an Admin.", 403);
+    }
+    if (fields.additionalManager && fields.role !== "audit_coordinator") throw new AppError("Only an Audit Coordinator can add a second Manager role.", 400);
+    if (!hasManagerRole(fields) && fields.designation) {
       throw new AppError("Designation requires the Prakalpa Manager role", 400);
     }
+    if (fields.role !== "audit_coordinator" && !fields.additionalCoordinator && fields.coordinatorAuditAreas?.length) throw new AppError("Planning areas require the Audit Coordinator role.", 400);
     const assignmentFields = prepareManagerAssignments(fields);
     await validateRole(fields.role, session);
     if (!fields.phone?.trim()) delete fields.phone;
     const [user] = await User.create([assignmentFields], { session });
-    if (user.role === "prakalpa_manager") await validateManagerMutation(null, user, session);
+    if (hasManagerRole(user)) await validateManagerMutation(null, user, session);
     await recordAdministrativeChange({
       actor, target: user, action: "user_role_changed",
       oldValue: { role: null }, newValue: { role: user.role }, session,
@@ -175,12 +196,27 @@ export const updateUser = async (id, data, currentUser = null) => {
         ((fields.role !== undefined && fields.role !== target.role) || (fields.active !== undefined && fields.active !== target.active))) {
       throw new AppError("Use another authorized administrator to change your own role or account status.", 403);
     }
+    const nextRole = fields.role ?? target.role;
+    if (nextRole !== "admin" && target.additionalCoordinator) fields.additionalCoordinator = false;
+    if (fields.additionalCoordinator && nextRole !== "admin") {
+      throw new AppError("Additional coordinator access requires the Admin role.", 400);
+    }
+    if (fields.additionalCoordinator !== undefined && fields.additionalCoordinator !== Boolean(target.additionalCoordinator) && actor.role !== "super_admin") {
+      throw new AppError("Only Superadmin can change an Admin’s additional coordinator access.", 403);
+    }
+    const nextCoordinator = nextRole === "audit_coordinator" || (fields.additionalCoordinator ?? target.additionalCoordinator);
+    if (fields.additionalManager && nextRole !== "audit_coordinator") throw new AppError("Only an Audit Coordinator can add a second Manager role.", 400);
+    if (nextRole !== "audit_coordinator" && target.additionalManager) fields.additionalManager = false;
+    if (!nextCoordinator) {
+      if (fields.coordinatorAuditAreas?.length) throw new AppError("Planning areas require the Audit Coordinator role.", 400);
+      if (target.coordinatorAuditAreas?.length) fields.coordinatorAuditAreas = [];
+    }
+    const nextManager = hasManagerRole({ role: nextRole, additionalManager: fields.additionalManager ?? target.additionalManager });
     const assignmentChange = managerMutationRequested(target, fields);
     const safeFields = assignmentChange ? prepareManagerAssignments(fields, target) : fields;
-    const previousAssignment = { _id: target._id, role: target.role, active: target.active,
+    const previousAssignment = { _id: target._id, role: target.role, additionalManager: target.additionalManager, active: target.active,
       prakalpa: target.prakalpa, assignedPrakalpas: [...(target.assignedPrakalpas || [])] };
-    const nextRole = fields.role ?? target.role;
-    if (nextRole !== "prakalpa_manager" && fields.designation) {
+    if (!nextManager && fields.designation) {
       throw new AppError("Designation requires the Prakalpa Manager role", 400);
     }
     const nextActive = fields.active ?? target.active;
@@ -195,7 +231,7 @@ export const updateUser = async (id, data, currentUser = null) => {
     }
     const before = accountSnapshot(target);
     for (const [key, value] of Object.entries(safeFields)) target[key] = value;
-    if (nextRole !== "prakalpa_manager" && target.designation) target.designation = "";
+    if (!nextManager && target.designation) target.designation = "";
     if (fields.password !== undefined) markPasswordChanged(target);
     await target.save({ session });
     const transfer = await transferReleasedAssignments(previousAssignment, target, replacementManagerId, session);
@@ -232,12 +268,12 @@ export const deleteUser = async (id, currentUser = null, replacementManagerId = 
     if (target.active === false) return publicUser(target);
     await assertSuperAdminRemains(target, target.role, false, session);
     const before = accountSnapshot(target);
-    const previousAssignment = { _id: target._id, role: target.role, active: target.active,
+    const previousAssignment = { _id: target._id, role: target.role, additionalManager: target.additionalManager, active: target.active,
       prakalpa: target.prakalpa, assignedPrakalpas: [...(target.assignedPrakalpas || [])] };
     target.active = false;
     await target.save({ session });
     const transfer = await transferReleasedAssignments(previousAssignment, target, replacementManagerId, session);
-    if (target.role === "prakalpa_manager") await validateManagerMutation(previousAssignment, target, session);
+    if (hasManagerRole(target)) await validateManagerMutation(previousAssignment, target, session);
     if (transfer) await recordAdministrativeChange({ actor, target: transfer.replacement, action: "user_account_updated",
       oldValue: transfer.previous, newValue: accountSnapshot(transfer.replacement), session });
     await recordAdministrativeChange({

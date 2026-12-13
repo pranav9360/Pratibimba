@@ -68,12 +68,18 @@ export const updateScheduledAudit =
     );
   });
 
+export const getScheduledAuditAreaOptions = asyncHandler(async (req, res) => {
+  const areas = await scheduledAuditService.getScheduledAuditAreaOptions(req.params.id, req.user, req.query.startDate);
+  res.json(new ApiResponse(200, "Scheduled audit area options", areas));
+});
+
 export const completeScheduledAudit =
   asyncHandler(async (req, res) => {
     const audit =
       await scheduledAuditService.completeScheduledAudit(
         req.params.id,
-        req.user
+        req.user,
+        req.body?.actualAuditAreas
       );
 
     res.json(

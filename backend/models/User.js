@@ -46,6 +46,12 @@ const userSchema = new mongoose.Schema(
       ],
     },
 
+    coordinatorAuditAreas: { type: [String], default: [] },
+
+    additionalCoordinator: { type: Boolean, default: false },
+
+    additionalManager: { type: Boolean, default: false },
+
     designation: { type: String, enum: ["", "Pramukh", "Pradhanacharya"], default: "" },
 
     prakalpa: {

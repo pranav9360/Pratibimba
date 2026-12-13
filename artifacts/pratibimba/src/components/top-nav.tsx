@@ -55,7 +55,7 @@ export function TopNav() {
   const roleLabel = ROLE_LABELS[currentUser.role] ?? currentUser.role;
 
   return (
-    <header className="sticky top-0 z-40 w-full min-h-16 bg-surface border-b border-outline-variant/20 flex justify-between items-center px-3 sm:px-4 md:px-8">
+    <header className="sticky top-0 z-40 w-full min-h-16 bg-[#39456f] text-white border-b border-white/15 flex justify-between items-center px-3 sm:px-4 md:px-8">
       <div className="flex items-center min-w-0 gap-2">
         <button
           type="button"
@@ -63,7 +63,7 @@ export function TopNav() {
             setShowMobileMenu((s) => !s);
             setShowUserMenu(false);
           }}
-          className="md:hidden shrink-0 w-10 h-10 rounded-lg flex items-center justify-center text-on-surface-variant hover:bg-surface-container-low transition-colors"
+          className="md:hidden shrink-0 w-10 h-10 rounded-lg flex items-center justify-center text-white hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-sky-300 transition-colors"
           aria-label="Open navigation"
         >
           <span className="material-symbols-outlined text-[24px]">
@@ -71,14 +71,14 @@ export function TopNav() {
           </span>
         </button>
 
-        <nav className="flex items-center min-w-0 font-label-md text-on-surface-variant overflow-hidden">
+        <nav className="flex items-center min-w-0 text-sm font-medium text-slate-200 overflow-hidden">
         {breadcrumbs.map((crumb, idx) => (
           <span key={crumb.href} className="flex items-center">
-            {idx > 0 && <span className="material-symbols-outlined text-sm mx-1.5 text-on-surface-variant/40">chevron_right</span>}
+            {idx > 0 && <span className="material-symbols-outlined text-sm mx-1.5 text-slate-300">chevron_right</span>}
             {idx === breadcrumbs.length - 1 ? (
-              <span className="text-primary font-bold">{crumb.label}</span>
+              <span aria-current="page" className="font-semibold text-white">{crumb.label}</span>
             ) : (
-              <span className="text-on-surface-variant/60">{crumb.label}</span>
+              <span className="text-slate-200">{crumb.label}</span>
             )}
           </span>
         ))}
@@ -88,16 +88,16 @@ export function TopNav() {
       <div className="flex items-center gap-1 sm:gap-2 md:gap-3 shrink-0">
         {/* Authenticated User Identity */}
         <div className="flex items-center gap-1 sm:gap-2 px-1.5 sm:px-3 py-1.5 rounded-lg">
-          <div className="w-8 h-8 rounded-full bg-secondary flex items-center justify-center text-on-secondary font-bold text-[11px]">
+          <div className="w-8 h-8 rounded-full bg-white/15 flex items-center justify-center text-white font-bold text-[11px]">
             {currentUser.name.split(" ").map((n) => n[0]).join("").slice(0, 2)}
           </div>
 
           <div className="hidden lg:block text-left">
-            <p className="font-label-md font-bold text-on-surface leading-tight">
+            <p className="text-sm font-semibold text-white leading-tight">
               {currentUser.name}
             </p>
 
-            <p className="text-[10px] text-on-surface-variant/60">
+            <p className="text-xs text-slate-200">
               {roleLabel}
             </p>
           </div>
@@ -119,14 +119,15 @@ export function TopNav() {
             <div className="p-3 space-y-1">
               {[
                 { label: "Dashboard", href: "/dashboard", icon: "dashboard", roles: ["audit_coordinator", "auditor", "prakalpa_manager", "admin"] },
-                { label: "Audit Plan", href: "/audit-plan", icon: "event_note", roles: ["admin", "audit_coordinator"] },
+                { label: "Annual Audit Scope", href: "/annual-audit-scope", icon: "fact_check", roles: ["super_admin", "admin", "audit_coordinator"] },
+                { label: "Audit Plan", href: "/audit-plan", icon: "event_note", roles: ["admin", "audit_coordinator", "auditor"] },
                 { label: "Audit Calendar", href: "/audit-calendar", icon: "calendar_month", roles: ["audit_coordinator", "auditor", "admin"] },
                 { label: "Scheduled Audits", href: "/scheduled-audits", icon: "pending_actions", roles: ["audit_coordinator", "auditor", "admin"] },
                 { label: "My Findings", href: "/my-findings", icon: "assignment", roles: ["auditor"] },
                 { label: "Review Findings", href: "/lead-findings", icon: "assignment", roles: ["auditor"] },
+                { label: "Checklist", href: "/checklist", icon: "checklist", roles: ["audit_coordinator", "auditor", "admin"] },
                 { label: "All Reports", href: "/all-reports", icon: "fact_check", roles: ["audit_coordinator", "prakalpa_manager", "admin"] },
                 { label: "Open Reports", href: "/open-reports", icon: "inbox", roles: ["audit_coordinator", "prakalpa_manager", "auditor", "admin"] },
-                { label: "Checklist", href: "/checklist", icon: "checklist", roles: ["audit_coordinator", "auditor", "admin"] },
                 { label: "IQA Summary", href: "/iqa-summary", icon: "summarize", roles: ["audit_coordinator", "admin"] },
                 { label: "Prakalpa Management", href: "/prakalpa-management", icon: "account_tree", roles: ["super_admin", "admin"] },
                 { label: "User Management", href: "/user-management", icon: "manage_accounts", roles: ["super_admin", "admin"] },

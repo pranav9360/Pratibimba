@@ -62,11 +62,16 @@ export const updateScheduledAudit =
     );
   };
 
+export async function getScheduledAuditAreaOptions(id: string, startDate: string, signal: AbortSignal): Promise<string[]> {
+  const response = await api.get(`/scheduled-audits/${id}/area-options`, { params: { startDate }, signal });
+  return response.data.data;
+}
+
 export const markScheduledAuditCompleted =
-  async (id: string) => {
+  async (id: string, actualAuditAreas: string[]) => {
     const res =
       await api.patch(
-        `/scheduled-audits/${id}/complete`
+        `/scheduled-audits/${id}/complete`, { actualAuditAreas }
       );
 
     return withId(

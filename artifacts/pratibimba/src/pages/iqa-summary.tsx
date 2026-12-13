@@ -4,7 +4,7 @@ import { FilterSelect } from "../components/filters/filter-select";
 import { FilterText } from "../components/filters/filter-text";
 import { useState, useMemo, useEffect, Fragment } from "react";
 import { PRAKALPAS, AUDIT_COORDINATORS } from "../context/app-context";
-import { getReports } from "../services/reportService";
+import { downloadIqaSummaryPDF, getReports } from "../services/reportService";
 import { getAuditPlans } from "../services/auditPlanService";
 
 function downloadCSV(
@@ -87,6 +87,21 @@ export default function IQASummaryPage() {
     loadData();
   }, []);
 
+  const [summaryDownload, setSummaryDownload] = useState<string | null>(null);
+  const [summaryError, setSummaryError] = useState<{ audit: string; message: string } | null>(null);
+
+  async function downloadSummary(iqaNumber: string) {
+    setSummaryDownload(iqaNumber);
+    setSummaryError(null);
+    try {
+      await downloadIqaSummaryPDF(iqaNumber);
+    } catch {
+      setSummaryError({ audit: iqaNumber, message: "Could not download the audit summary PDF. Please try again." });
+    } finally {
+      setSummaryDownload(null);
+    }
+  }
+
   const loadData = async () => {
     try {
       const [auditPlanData, reportData] = await Promise.all([
@@ -164,7 +179,7 @@ export default function IQASummaryPage() {
     ) {
       return {
         label: "Completed",
-        style: "bg-secondary/10 text-secondary",
+        style: "bg-green-100 text-green-700",
       };
     }
 
@@ -453,23 +468,21 @@ export default function IQASummaryPage() {
                         </td>
 
                         {/* STEP 8: Audit Areas */}
-                        <td className="px-3 py-3 max-w-[120px]">
-                          <div className="flex flex-wrap gap-1">
-                            {(report.auditAreas || []).slice(0, 2).map((area: string) => (
-                              <span
-                                key={area}
-                                className="px-1 py-0.5 bg-primary/10 text-primary rounded text-[9px] font-bold whitespace-nowrap"
-                              >
-                                {area}
-                              </span>
-                            ))}
-
-                            {(report.auditAreas || []).length > 2 && (
-                              <span className="text-[9px] text-on-surface-variant">
-                                +{report.auditAreas.length - 2}
-                              </span>
-                            )}
-                          </div>
+                        <td className="w-[14rem] min-w-[10rem] px-3 py-3 align-top">
+                          {report.auditAreas?.length ? (
+                            <ul className="flex min-w-0 max-w-[14rem] flex-col items-start gap-1">
+                              {report.auditAreas.map((area: string, areaIndex: number) => (
+                                <li
+                                  key={`${areaIndex}-${area}`}
+                                  className="inline-block min-w-0 max-w-full rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium leading-relaxed text-primary whitespace-normal [overflow-wrap:anywhere]"
+                                >
+                                  {area}
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <span className="text-on-surface-variant">—</span>
+                          )}
                         </td>
 
                         {/* Total Findings */}
@@ -515,6 +528,20 @@ export default function IQASummaryPage() {
                             className="px-6 py-4 border-b border-outline-variant/20"
                           >
                             <div className="space-y-3">
+                              <div className="flex flex-wrap items-center justify-end gap-2">
+                                {summaryError && summaryError.audit === report.iqaNumber && (
+                                  <p role="alert" className="text-sm text-error">{summaryError.message}</p>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={summaryDownload !== null}
+                                  onClick={() => void downloadSummary(report.iqaNumber)}
+                                  className="inline-flex items-center gap-2 rounded-lg border border-outline-variant px-3 py-2 text-sm font-semibold text-primary hover:bg-primary/5 disabled:opacity-60"
+                                >
+                                  <span aria-hidden="true" className="material-symbols-outlined text-[18px]">picture_as_pdf</span>
+                                  {summaryDownload === report.iqaNumber ? "Preparing PDF…" : "Download Audit Summary PDF"}
+                                </button>
+                              </div>
                               {/* STEP 9: Sublocation display */}
                               <div className="flex flex-wrap gap-4 font-body-md text-on-surface-variant text-[12px]">
 

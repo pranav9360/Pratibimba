@@ -20,7 +20,11 @@ import {
   changeUserRoleValidator,
 } from "../validators/userValidator.js";
 
+import auditeeAssignmentRoutes from "./auditeeAssignmentRoutes.js";
+
 const router = express.Router();
+
+router.use("/auditee-assignments", authenticate, authorize("super_admin", "admin"), auditeeAssignmentRoutes);
 
 router.get(
   "/",
@@ -39,7 +43,7 @@ router.get(
 router.get(
   "/audit-directory",
   authenticate,
-  authorize("super_admin", "admin", "audit_coordinator"),
+  authorize("super_admin", "admin", "audit_coordinator", "auditor"),
   getAuditPersonDirectory
 );
 

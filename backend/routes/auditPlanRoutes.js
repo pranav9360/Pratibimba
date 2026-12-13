@@ -18,7 +18,18 @@ import {
   updateAuditPlanValidator,
 } from "../validators/auditPlanValidator.js";
 
+import asyncHandler from "../middleware/asyncHandler.js";
+import ApiResponse from "../utils/ApiResponse.js";
+import { getSchedulingAuditees } from "../services/schedulingAuditees.js";
+import { getAuditPlanById as findAuditForAuditees } from "../services/auditPlanService.js";
+
 const router = express.Router();
+
+router.get("/:id/auditees", authenticate, authorize("admin", "audit_coordinator", "auditor"), asyncHandler(async (req, res) => {
+  const audit = await findAuditForAuditees(req.params.id, req.user);
+  const assignments = await getSchedulingAuditees(audit);
+  res.json(new ApiResponse(200, "Scheduling auditees", assignments));
+}));
 
 router.get(
   "/",
@@ -35,7 +46,7 @@ router.get(
 router.post(
   "/",
   authenticate,
-  authorize("super_admin", "admin"),
+  authorize("super_admin", "admin", "audit_coordinator"),
   createAuditPlanValidator,
   createAuditPlan
 );
@@ -43,7 +54,7 @@ router.post(
 router.put(
   "/:id",
   authenticate,
-  authorize("super_admin", "admin"),
+  authorize("super_admin", "admin", "audit_coordinator"),
   updateAuditPlanValidator,
   updateAuditPlan
 );
@@ -60,7 +71,8 @@ router.put(
   authenticate,
   authorize(
     "admin",
-    "audit_coordinator"
+    "audit_coordinator",
+    "auditor"
   ),
   scheduleAuditPlan
 );

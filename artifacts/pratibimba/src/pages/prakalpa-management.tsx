@@ -32,7 +32,7 @@ export default function PrakalpaManagementPage() {
   const [managerId, setManagerId] = useState("");
   const [initialManagerId, setInitialManagerId] = useState("");
   const [prakalpaActive, setPrakalpaActive] = useState(true);
-  const managersFor = (name: string) => users.filter(user => user.role === "prakalpa_manager" && user.active && assignmentNames(user).includes(name));
+  const managersFor = (name: string) => users.filter(user => (user.role === "prakalpa_manager" || user.additionalManager) && user.active && assignmentNames(user).includes(name));
   const [prakalpas, setPrakalpas] = useState<Prakalpa[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
   const [loading, setLoading] = useState(true);
@@ -680,7 +680,7 @@ export default function PrakalpaManagementPage() {
                     setManagerId(event.target.value);
                   }} className="w-full rounded-lg border px-3 py-2">
                   <option value="">Select active Manager…</option>
-                  {users.filter(user => user.active && user.role === "prakalpa_manager").map(user => (
+                  {users.filter(user => user.active && (user.role === "prakalpa_manager" || user.additionalManager)).map(user => (
                     <option key={user.id} value={user.id}>{user.name} ({user.email})</option>
                   ))}
                   <option value="__create__">+ Create New Manager…</option>

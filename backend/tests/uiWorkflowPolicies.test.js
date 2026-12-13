@@ -54,6 +54,28 @@ test('legacy completion requires actual Lead handover and valid verified Coordin
 
 test('dashboard completion count follows persisted approval/completion state, not elapsed dates',()=>{
  const source=readFileSync(new URL('../../artifacts/pratibimba/src/pages/dashboard.tsx',import.meta.url),'utf8');
- const expression=source.match(/const auditsCompleted = ([^;]+);/)[1];
- assert.equal(vm.runInNewContext(expression,{scheduledAudits:[{status:'ongoing',endDate:'2000-01-01'},{status:'completed',endDate:'2000-01-01'}]}),1);
+ const completed = source.match(/const completedAudits = ([^;]+);/)[1];
+ const count = source.match(/const auditsCompleted = ([^;]+);/)[1];
+ const scheduledAudits = [
+   { id: 'upcoming', status:'ongoing', endDate:'2000-01-01' },
+   { id: 'complete', status:'completed', endDate:'2000-01-01' },
+   { id: 'complete', status:'completed', endDate:'2000-01-01' },
+ ];
+ assert.equal(vm.runInNewContext(`const completedAudits = ${completed}; ${count}`,
+   { scheduledAudits, auditKey: audit => audit.id }), 1);
+});
+
+
+test('dashboard credits only recorded actual areas, once per in-scope location', () => {
+ const source = readFileSync(new URL('../../artifacts/pratibimba/src/pages/dashboard.tsx', import.meta.url), 'utf8');
+ const covered = source.match(/const covered = ([^;]+);/)[1];
+ const matchedAudits = [
+   { location: 'one', auditAreas: ['IT', 'HR'], actualAuditAreas: ['IT', 'Finance'] },
+   { location: 'one', auditAreas: ['IT'], actualAuditAreas: ['IT'] },
+   { location: 'one', auditAreas: ['HR'] },
+ ];
+ const applicable = new Set([JSON.stringify(['one', 'IT']), JSON.stringify(['one', 'HR'])]);
+ assert.equal(vm.runInNewContext(`${covered}.size`, {
+   matchedAudits, applicable, locationKey: audit => audit.location, areaKey: area => area,
+ }), 1);
 });

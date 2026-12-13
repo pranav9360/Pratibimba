@@ -1,3 +1,4 @@
+import { AuditeeAssignments } from "../components/management/auditee-assignments";
 import { isValidNewPassword, PASSWORD_POLICY_MESSAGE } from "../../../../shared/password-policy.mjs";
 import { getRequestErrorMessage, logRequestError } from "../services/request-errors";
 import { PrakalpaAssignments, assignmentNames } from "../components/management/prakalpa-assignments";
@@ -40,6 +41,9 @@ type UserFormData = {
   password: string;
   role: Role;
   designation: ManagerDesignation;
+  additionalCoordinator: boolean;
+  additionalManager: boolean;
+  coordinatorAreas: string;
   active: boolean;
   phone: string;
   prakalpa: string;
@@ -53,6 +57,9 @@ const emptyForm = (): UserFormData => ({
   password: "",
   role: "auditor",
   designation: "",
+  additionalCoordinator: false,
+  additionalManager: false,
+  coordinatorAreas: "",
   active: true,
   phone: "",
   prakalpa: "",
@@ -78,17 +85,21 @@ function UserForm({ initial, onSave, currentUserRole, error, onCancel, isEdit, m
   const [assignmentsReady, setAssignmentsReady] = useState(false);
   const set = (k: "name" | "email" | "phone" | "password" | "active" | "replacementManagerId", v: string | boolean) =>
     setForm(f => ({ ...f, [k]: v }));
+  const hasManager = form.role === "prakalpa_manager" || form.additionalManager;
+  const initialManager = initial.role === "prakalpa_manager" || initial.additionalManager;
   const selectRole = (role: Role, designation: ManagerDesignation) => setForm(f => ({
     ...f,
     role,
     designation,
+    additionalCoordinator: role === "admin" && f.additionalCoordinator,
+    additionalManager: role === "audit_coordinator" && f.additionalManager,
     ...(role === "prakalpa_manager" && f.role !== role ? { assignedPrakalpas: [] } : {}),
   }));
 
-  const unchangedManagerAssignment = isEdit && initial.role === "prakalpa_manager" && form.role === initial.role && form.active === initial.active && JSON.stringify(form.assignedPrakalpas) === JSON.stringify(initial.assignedPrakalpas);
+  const unchangedManagerAssignment = isEdit && initialManager && form.role === initial.role && form.additionalManager === initial.additionalManager && form.active === initial.active && JSON.stringify(form.assignedPrakalpas) === JSON.stringify(initial.assignedPrakalpas);
   const valid =
-  (form.role !== "prakalpa_manager" || !form.active || form.assignedPrakalpas.length > 0 || !isEdit || unchangedManagerAssignment) &&
-  (form.role !== "prakalpa_manager" || assignmentsReady || (isEdit && initial.role === form.role && JSON.stringify(form.assignedPrakalpas) === JSON.stringify(initial.assignedPrakalpas))) &&
+  (!hasManager || !form.active || form.assignedPrakalpas.length > 0 || !isEdit || (form.additionalManager && !initialManager) || unchangedManagerAssignment) &&
+  (!hasManager || assignmentsReady || (isEdit && initial.role === form.role && JSON.stringify(form.assignedPrakalpas) === JSON.stringify(initial.assignedPrakalpas))) &&
   form.name.trim() !== "" &&
   form.email.trim() !== "" &&
   form.email.includes("@") &&
@@ -161,15 +172,40 @@ function UserForm({ initial, onSave, currentUserRole, error, onCancel, isEdit, m
             </div>
           </div>
 
-          {form.role === "prakalpa_manager" && (
+          {form.role === "admin" && currentUserRole === "super_admin" && (
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={form.additionalCoordinator} onChange={event => {
+                const checked = event.target.checked;
+                setForm(f => ({ ...f, additionalCoordinator: checked }));
+              }} />
+              Also assign Audit Coordinator access
+            </label>
+          )}
+          {(form.role === "audit_coordinator" || form.additionalCoordinator) && (
+            <div className="space-y-3">
+              <label className="block text-sm">
+                Audit planning areas (one per line)
+                <textarea value={form.coordinatorAreas} rows={3} onChange={event => setForm(f => ({ ...f, coordinatorAreas: event.target.value }))}
+                  className="block w-full rounded-lg border px-3 py-2" />
+              </label>
+              {form.role === "audit_coordinator" && <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={form.additionalManager} onChange={event => {
+                  const checked = event.target.checked;
+                  setForm(f => ({ ...f, additionalManager: checked, designation: checked ? "Pramukh" : "", assignedPrakalpas: checked ? f.assignedPrakalpas : [] }));
+                }} />
+                Also assign Pramukh access
+              </label>}
+            </div>
+          )}
+          {hasManager && (
             <PrakalpaAssignments managers={managers} userId={userId} value={form.assignedPrakalpas} onReady={setAssignmentsReady}
               onChange={names => setForm(previous => ({ ...previous, assignedPrakalpas: names }))} />
           )}
 
-          {initial.role === "prakalpa_manager" && initial.active && <label className="block text-sm">Replacement Manager for released active Prakalpas
+          {initialManager && initial.active && <label className="block text-sm">Replacement Manager for released active Prakalpas
             <select aria-label="Replacement Manager" value={form.replacementManagerId || ""} onChange={event => set("replacementManagerId", event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2">
               <option value="">No transfer — preserve current coverage</option>
-              {managers.filter(manager => manager.active && manager.role === "prakalpa_manager" && manager.id !== userId).map(manager => <option key={manager.id} value={manager.id}>{manager.name}</option>)}
+              {managers.filter(manager => manager.active && (manager.role === "prakalpa_manager" || manager.additionalManager) && manager.id !== userId).map(manager => <option key={manager.id} value={manager.id}>{manager.name}</option>)}
             </select>
           </label>}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -289,6 +325,8 @@ export default function UserManagement() {
         </button>}
       </div>
 
+      <AuditeeAssignments users={users} />
+
       {/* Role summary cards */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         {ROLE_OPTIONS.map((r) => (
@@ -353,7 +391,7 @@ export default function UserManagement() {
                     <span className="font-body-md text-on-surface-variant text-[12px]">{u.email}</span>
                   </td>
                   <td className="px-5 py-3.5">
-                    <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${meta.color}`}>{u.role === "prakalpa_manager" ? u.designation || meta.label : meta.label}</span>
+                    <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${meta.color}`}>{u.additionalCoordinator ? "Admin + Audit Coordinator" : u.additionalManager ? `${meta.label} + ${u.designation || "Pramukh"}` : u.role === "prakalpa_manager" ? u.designation || meta.label : meta.label}</span>
                   </td>
                   <td className="px-5 py-3.5">
                     <span className="font-body-md text-on-surface-variant text-[12px]">{(u.role === "prakalpa_manager" && !u.active && assignmentNames(u).length ? "Historical: " : "") + (assignmentNames(u).join(", ") || (u.role === "prakalpa_manager" ? "Assignments require reconciliation" : "—"))}</span>
@@ -419,7 +457,10 @@ export default function UserManagement() {
                   email: editUser.email,
                   password: "",
                   role: editUser.role,
-                  designation: editUser.role === "prakalpa_manager" ? editUser.designation ?? "" : "",
+                  designation: editUser.role === "prakalpa_manager" || editUser.additionalManager ? editUser.designation ?? "" : "",
+                  additionalCoordinator: editUser.additionalCoordinator ?? false,
+                  additionalManager: editUser.additionalManager ?? false,
+                  coordinatorAreas: (editUser.coordinatorAuditAreas ?? []).join("\n"),
                   phone: editUser.phone ?? "",
                   prakalpa: editUser.prakalpa ?? "",
                   assignedPrakalpas: assignmentNames(editUser),
@@ -434,12 +475,15 @@ export default function UserManagement() {
             if (userBusyRef.current) return;
             userBusyRef.current = true; setUserBusy(true); setFormError("");
             try {
+              const { coordinatorAreas, ...account } = data;
+              const coordinatorAuditAreas = (data.role === "audit_coordinator" || data.additionalCoordinator) ? coordinatorAreas.split("\n").map(area => area.trim()).filter(Boolean) : [];
               if (editUser) {
-                const { password: _password, prakalpa: _legacy, assignedPrakalpas, ...profile } = data;
-                const unchanged = profile.role === editUser.role && JSON.stringify(assignedPrakalpas) === JSON.stringify(assignmentNames(editUser));
-                await updateUser(editUser.id, { ...profile, ...(unchanged ? {} : { assignedPrakalpas }) });
+                const { password: _password, prakalpa: _legacy, assignedPrakalpas, ...profile } = account;
+                const unchanged = profile.role === editUser.role && profile.additionalManager === Boolean(editUser.additionalManager) && JSON.stringify(assignedPrakalpas) === JSON.stringify(assignmentNames(editUser));
+                await updateUser(editUser.id, { ...profile, coordinatorAuditAreas, ...(unchanged ? {} : { assignedPrakalpas }) });
               } else {
-                const { prakalpa: _legacy, ...creation } = data;
+                const { prakalpa: _legacy, ...fields } = account;
+                const creation = { ...fields, coordinatorAuditAreas };
                 if (passwordlessProvisioning) {
                   const { password: _password, ...googleAccount } = creation;
                   await createUser(googleAccount);
@@ -482,9 +526,9 @@ export default function UserManagement() {
               This will deactivate <strong>{confirmDelete.name}</strong>. The user will no longer be able to access the platform.
             </p>
             {formError && <p role="alert" className="mb-4 text-sm text-error">{formError}</p>}
-            {confirmDelete.role === "prakalpa_manager" && <select aria-label="Deactivation replacement Manager" value={replacementManagerId} onChange={event => setReplacementManagerId(event.target.value)} className="w-full rounded-lg border px-3 py-2">
+            {(confirmDelete.role === "prakalpa_manager" || confirmDelete.additionalManager) && <select aria-label="Deactivation replacement Manager" value={replacementManagerId} onChange={event => setReplacementManagerId(event.target.value)} className="w-full rounded-lg border px-3 py-2">
             <option value="">Select replacement Manager for active Prakalpas…</option>
-            {users.filter(user => user.active && user.role === "prakalpa_manager" && user.id !== confirmDelete.id).map(user => <option key={user.id} value={user.id}>{user.name}</option>)}
+            {users.filter(user => user.active && (user.role === "prakalpa_manager" || user.additionalManager) && user.id !== confirmDelete.id).map(user => <option key={user.id} value={user.id}>{user.name}</option>)}
           </select>}
             <div className="mt-3 flex flex-col sm:flex-row gap-3">
           <button onClick={() => setConfirmDelete(null)} className="flex-1 py-2.5 border border-outline-variant rounded-lg font-label-md hover:bg-surface-container-low">Cancel</button>

@@ -1,3 +1,6 @@
+import { AuditTeamFields, auditTeamReady, type AuditTeamMember, type ExternalAuditor } from "../components/audit-team-fields";
+import "./scheduled-audits-table.css";
+import { AuditAreaChecklist, ScheduledAuditAreaFields } from "../components/scheduled-audit-area-fields";
 import api from '../services/api';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip';
 import { sortAuditRecords } from "../../../../shared/audit-order.mjs";
@@ -6,7 +9,9 @@ import { FilterSelect } from "../components/filters/filter-select";
 import { FilterDate } from "../components/filters/filter-date";
 import { matchesDateFilter, type DateFilter } from "../components/filters/date-filter-utils";
 import { useState, useMemo, useEffect, useRef } from "react";
-import { useLocation } from "wouter";
+import { isRoleAllowed } from "../components/role-route-guard";
+import { auditChecklistPath, checklistRoles } from "../services/mugilu-checklists";
+import { Link, useLocation, useSearch } from "wouter";
 
 import {
   useApp,
@@ -44,7 +49,7 @@ import SendScheduledAuditEmailModal from "../components/send-scheduled-audit-ema
 
 export default function ScheduledAuditsPage() {
 
-const { currentUser, auditors, auditorDirectoryError } = useApp();
+const { currentUser, auditors, coordinatorUsers, auditorDirectoryError } = useApp();
 
   const [, navigate] = useLocation();
 
@@ -56,6 +61,8 @@ const { currentUser, auditors, auditorDirectoryError } = useApp();
   const [pendingConsolidated, setPendingConsolidated] = useState<Record<string,boolean>>({});
   const [receivedFindings, setReceivedFindings] = useState<Record<string, CoordinatorFindingSummary>>({});
 
+  const [editAuditAreas, setEditAuditAreas] = useState<string[]>([]);
+  const [actualAuditAreas, setActualAuditAreas] = useState<string[]>([]);
   const [editTarget, setEditTarget] =
     useState<ScheduledAudit | null>(null);
 
@@ -77,11 +84,15 @@ const { currentUser, auditors, auditorDirectoryError } = useApp();
     useState("");
 
 
-const [editAuditors, setEditAuditors] =
-    useState<string[]>([]);
+  const [editMembers, setEditMembers] = useState<AuditTeamMember[]>([]);
+  const [editExternal, setEditExternal] = useState<ExternalAuditor[]>([]);
 
   const [editLeadAuditor, setEditLeadAuditor] =
     useState("");
+
+  const editAdditionalMembers = editMembers.filter(member => member.name !== editLeadAuditor);
+  const canEditScope = currentUser.role === "admin" || currentUser.role === "super_admin" ||
+    (currentUser.role === "audit_coordinator" && editTarget?.auditCoordinator === currentUser.name);
 
   const [saving, setSaving] =
     useState(false);
@@ -108,8 +119,9 @@ const [editAuditors, setEditAuditors] =
   const [reportConfirmed, setReportConfirmed] =
     useState(false);
 
+  const searchParams = useSearch();
   const [search, setSearch] =
-    useState("");
+    useState(() => new URLSearchParams(searchParams).get("search") || "");
 
   const [filterPrakalpa, setFilterPrakalpa] =
     useState("All");
@@ -214,18 +226,6 @@ const [editAuditors, setEditAuditors] =
     }
   };
 
-  const toggleAuditor = (
-    auditor: string
-  ) => {
-    setEditAuditors((prev) =>
-      prev.includes(auditor)
-        ? prev.filter(
-            (a) => a !== auditor
-          )
-        : [...prev, auditor]
-    );
-  };
-
   const canManage =
     currentUser.role === "audit_coordinator" ||
     currentUser.role === "admin" ||
@@ -237,7 +237,7 @@ const [editAuditors, setEditAuditors] =
   const showActionsColumn =
     canManage || isAuditor;
 
-  const showMailColumn = currentUser.role !== "auditor";
+  const showMailColumn = canManage;
 
   const getStatus = (
     s: ScheduledAudit
@@ -542,7 +542,8 @@ const [editAuditors, setEditAuditors] =
   const openCompletionReview = (
     audit: ScheduledAudit
   ) => {
-    if(!canMarkCompleted(audit))return;
+    if (audit.status === "completed" ? !canManage || Boolean(audit.actualAuditAreas?.length) : !canMarkCompleted(audit)) return;
+    setActualAuditAreas([]);
     setCompletionTarget(audit);
     setCompletionConfirmed(false);
     setCompletionError("");
@@ -578,7 +579,7 @@ const [editAuditors, setEditAuditors] =
         setCompletionError("");
 
         await markScheduledAuditCompleted(
-          id
+          id, actualAuditAreas
         );
 
         await loadScheduledAudits();
@@ -701,6 +702,22 @@ const [editAuditors, setEditAuditors] =
     ]
   );
 
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const pageStart = (currentPage - 1) * pageSize;
+  const pageAudits = filtered.slice(pageStart, pageStart + pageSize);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, filterPrakalpa, filterLocation, filterAuditor, filterStatus,
+    filterCoordinator, filterSublocation, filterAuditArea, filterPramukh, filterDate, pageSize]);
+
+  useEffect(() => {
+    setPage(previous => Math.min(previous, pageCount));
+  }, [pageCount]);
+
   const statusBadge = (
     s: ScheduledAudit
   ) => {
@@ -766,6 +783,7 @@ const [editAuditors, setEditAuditors] =
     setEditError("");
 
     setEditTarget(audit);
+    setEditAuditAreas(audit.auditAreas || []);
 
     setEditStartDate(
       audit.startDate
@@ -788,9 +806,9 @@ const [editAuditors, setEditAuditors] =
     );
 
 
-setEditAuditors(
-      audit.auditors || []
-    );
+    setEditMembers(audit.teamAssignments?.length ? audit.teamAssignments :
+      (audit.auditors || []).filter(name => name !== audit.leadAuditor).map(name => ({ name, auditAreas: audit.auditAreas || [] })));
+    setEditExternal(audit.externalAuditors || []);
 
     setEditLeadAuditor(
       audit.leadAuditor || ""
@@ -805,7 +823,8 @@ setEditAuditors(
     setEditEndDate("");
     setEditCoordinator("");
 
-setEditAuditors([]);
+    setEditMembers([]);
+    setEditExternal([]);
     setEditLeadAuditor("");
     setEditError("");
   };
@@ -814,6 +833,11 @@ setEditAuditors([]);
     if (!editTarget) {
       return;
     }
+    if (editTarget.auditAreas?.length && !editAuditAreas.length) {
+      setEditError("Select at least one audit area for this visit.");
+      return;
+    }
+
 
     setEditError("");
 
@@ -897,11 +921,13 @@ setEditAuditors([]);
             editCoordinator,
 
 
-          auditors:
-            editAuditors,
+          auditors: editAdditionalMembers.map(member => member.name),
+          teamAssignments: editAdditionalMembers,
+          externalAuditors: editExternal,
 
           leadAuditor:
             editLeadAuditor,
+          ...(canEditScope && editAuditAreas.length ? { auditAreas: editAuditAreas } : {}),
         }
       );
 
@@ -985,9 +1011,36 @@ setEditAuditors([]);
       ) : (
         <div className="bg-white rounded-xl shadow-soft border border-outline-variant/10 overflow-hidden">
 
+          <nav aria-label="Scheduled Audits pagination" className="flex flex-wrap items-center justify-between gap-3 border-b border-outline-variant/20 p-4 text-sm">
+            <p aria-live="polite">Showing {pageStart + 1}–{pageStart + pageAudits.length} of {filtered.length} audits</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex items-center gap-2">
+                Rows per page
+                <select className="rounded-lg border border-outline-variant px-2 py-1.5" value={pageSize}
+                  onChange={event => setPageSize(Number(event.target.value))}>
+                  {[10, 20, 50].map(size => <option key={size} value={size}>{size}</option>)}
+                </select>
+              </label>
+              <button type="button" className="rounded-lg border border-outline-variant px-3 py-1.5 disabled:opacity-50"
+                onClick={() => setPage(currentPage - 1)} disabled={currentPage === 1}>Previous</button>
+              <label className="flex items-center gap-1">
+                Page
+                <select className="rounded-lg border border-outline-variant px-2 py-1.5" value={currentPage}
+                  onChange={event => setPage(Number(event.target.value))}>
+                  {Array.from({ length: pageCount }, (_, index) => index + 1).map(number => (
+                    <option key={number} value={number}>{number}</option>
+                  ))}
+                </select>
+                of {pageCount}
+              </label>
+              <button type="button" className="rounded-lg border border-outline-variant px-3 py-1.5 disabled:opacity-50"
+                onClick={() => setPage(currentPage + 1)} disabled={currentPage === pageCount}>Next</button>
+            </div>
+          </nav>
+
           <div className="overflow-x-auto">
 
-            <table className="w-full min-w-[1180px] text-left">
+            <table className="scheduled-audits-table w-full text-left text-sm">
 
               <thead className="bg-surface-container-lowest border-b border-outline-variant/20">
 
@@ -1011,7 +1064,7 @@ setEditAuditors([]);
                   ].map((heading) => (
                     <th
                       key={heading}
-                      className="px-3 py-3 font-label-md text-on-surface-variant uppercase tracking-wider whitespace-nowrap text-[11px]"
+                      className="px-3 py-3 font-label-md text-on-surface-variant text-[13px] font-semibold"
                     >
                       {heading}
                     </th>
@@ -1023,7 +1076,7 @@ setEditAuditors([]);
 
               <tbody className="divide-y divide-outline-variant/10">
 
-                {filtered.map(
+                {pageAudits.map(
                   (audit, idx) => {
                     const badge =
                       statusBadge(
@@ -1088,26 +1141,36 @@ setEditAuditors([]);
 
                         {/* Audit ID */}
 
-                        <td className="px-3 py-3">
+                        <td data-label="Audit ID" className="px-3 py-3">
 
-                          <p className="font-data-mono text-[12px] text-primary font-bold whitespace-nowrap">
+                          <p className="font-data-mono text-sm text-primary font-bold ">
                             {audit.iqaNumber}
                           </p>
+                          {isRoleAllowed(currentUser.role, checklistRoles) && (
+                            <Link
+                              href={auditChecklistPath(audit)}
+                              aria-label={`Checklists for ${audit.iqaNumber}`}
+                              className="mt-1 inline-flex items-center gap-1 rounded-md border border-outline-variant/40 px-2 py-1 text-[12px] font-semibold text-primary hover:bg-primary/5"
+                            >
+                              <span aria-hidden="true" className="material-symbols-outlined text-[14px]">checklist</span>
+                              Checklists
+                            </Link>
+                          )}
                           {currentUser.role === 'audit_coordinator' && audit.status !== 'completed' && (() => {
                             const id = String(audit._id || audit.id);
                             const allClear = allClearStatuses[id] === 'submitted';
                             const review = (receivedFindings[id]?.awaitingReview ?? 0) > 0 || pendingConsolidated[id];
                             const ready = eligibility[id]?.eligible === true;
                             if (!allClear && !review && !ready) return null;
-                            return <button type="button" onClick={() => allClear ? navigate(`/zero-findings/${id}`) : review ? navigate(`/coordinator-findings?scheduledAuditId=${id}`) : openCompletionReview(audit)} className={`mt-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${allClear ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-900'}`}><span aria-hidden="true" className="material-symbols-outlined text-[13px]">{ready && !review && !allClear ? 'task_alt' : 'rate_review'}</span>{allClear ? 'Review All Clear' : review ? 'Review Findings' : 'Ready to Complete'}</button>;
+                            return <button type="button" onClick={() => allClear ? navigate(`/zero-findings/${id}`) : review ? navigate(`/coordinator-findings?scheduledAuditId=${id}`) : openCompletionReview(audit)} className={`mt-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ${allClear ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-900'}`}><span aria-hidden="true" className="material-symbols-outlined text-[13px]">{ready && !review && !allClear ? 'task_alt' : 'rate_review'}</span>{allClear ? 'Review All Clear' : review ? 'Review Findings' : 'Ready to Complete'}</button>;
                           })()}
                           {isMyLeadAssignment && (
-                            <span className="inline-block mt-1 px-2 py-0.5 rounded-full bg-primary/10 text-primary text-[10px] font-bold whitespace-nowrap">
+                            <span className="inline-block mt-1 px-2 py-0.5 rounded-full bg-primary/10 text-primary text-xs font-bold ">
                               Lead Auditor
                             </span>
                           )}
                           {isMyTeamAssignment && (
-                            <span className="inline-block mt-1 px-2 py-0.5 rounded-full bg-secondary/10 text-secondary text-[10px] font-bold whitespace-nowrap">
+                            <span className="inline-block mt-1 px-2 py-0.5 rounded-full bg-secondary/10 text-secondary text-xs font-bold ">
                               Team Auditor
                             </span>
                           )}
@@ -1127,9 +1190,9 @@ setEditAuditors([]);
 
                         {/* Prakalpa */}
 
-                        <td className="px-3 py-3">
+                        <td data-label="Prakalpa" className="px-3 py-3">
 
-                          <span className="px-2 py-0.5 bg-primary/10 text-primary rounded-full text-[10px] font-bold whitespace-nowrap">
+                          <span className="px-2 py-0.5 bg-primary/10 text-primary rounded-full text-xs font-bold ">
                             {audit.prakalpa}
                           </span>
 
@@ -1137,22 +1200,22 @@ setEditAuditors([]);
 
                         {/* Location */}
 
-                        <td className="px-3 py-3 font-body-md font-medium text-on-surface whitespace-nowrap">
+                        <td data-label="Location" className="px-3 py-3 font-body-md font-medium text-on-surface ">
                           {audit.location}
                         </td>
 
                         {/* Sublocation */}
 
-                        <td className="px-3 py-3 font-body-md text-on-surface-variant whitespace-nowrap">
+                        <td data-label="Sublocation" className="px-3 py-3 font-body-md text-on-surface-variant ">
                           {audit.sublocation ||
                             "—"}
                         </td>
 
                         {/* Audit Areas */}
 
-                        <td className="px-3 py-3">
+                        <td data-label="Audit Areas" className="px-3 py-3">
 
-                          <div className="flex flex-wrap gap-1 min-w-[140px]">
+                          <div className="flex flex-wrap gap-1 ">
 
                             {(audit.auditAreas ||
                               [])
@@ -1160,7 +1223,7 @@ setEditAuditors([]);
                               .map((area) => (
                                 <span
                                   key={area}
-                                  className="px-1.5 py-0.5 bg-secondary/10 text-secondary rounded text-[10px] whitespace-nowrap"
+                                  className="px-1.5 py-0.5 bg-secondary/10 text-secondary rounded text-xs "
                                 >
                                   {area}
                                 </span>
@@ -1169,7 +1232,7 @@ setEditAuditors([]);
                             {(audit.auditAreas ||
                               []).length >
                               2 && (
-                              <span className="text-[10px] text-on-surface-variant whitespace-nowrap">
+                              <span className="text-xs text-on-surface-variant ">
                                 +
                                 {(audit.auditAreas ||
                                   []).length -
@@ -1180,36 +1243,54 @@ setEditAuditors([]);
                             {(audit.auditAreas ||
                               []).length ===
                               0 && (
-                              <span className="text-[11px] text-on-surface-variant">
+                              <span className="text-[13px] text-on-surface-variant">
                                 —
                               </span>
                             )}
 
                           </div>
 
+                          {audit.status === "completed" && (
+                            <details className="mt-2 text-xs">
+                              <summary className="cursor-pointer font-semibold text-primary">View Audit Details</summary>
+                              <dl className="mt-2 space-y-2">
+                                <div><dt className="font-semibold">Scheduled areas</dt><dd>{audit.auditAreas?.join(", ") || "—"}</dd></div>
+                                <div><dt className="font-semibold">Actual Areas Covered</dt>
+                                  <dd>{audit.actualAuditAreas?.join(", ") || "Needs confirmation"}</dd>
+                                </div>
+                              </dl>
+                            </details>
+                          )}
                         </td>
 
                         {/* Auditors */}
 
-                        <td className="px-3 py-3">
+                        <td data-label="Auditors" className="px-3 py-3">
 
-                          <div className="space-y-0.5 min-w-[120px]">
+                          {audit.leadAuditor && <p className="text-sm font-semibold">Lead · {audit.leadAuditor}</p>}
+                          {audit.teamAssignments?.map(member => <p key={member.name} className="text-xs">
+                            {member.name} · {member.auditAreas.join(", ")}
+                          </p>)}
+                          {audit.externalAuditors?.map((member, index) => <p key={index} className="text-xs">
+                            {member.name} · {member.organisation} · External · {member.auditAreas.join(", ")}
+                          </p>)}
+                          <div className="space-y-0.5 ">
 
                             {(audit.auditors ||
                               []).length >
                             0 ? (
-                              audit.auditors.map(
+                              audit.auditors.filter(name => name !== audit.leadAuditor && !audit.teamAssignments?.some(member => member.name === name)).map(
                                 (auditor) => (
                                   <p
                                     key={auditor}
-                                    className="font-label-md text-[11px] text-on-surface-variant whitespace-nowrap"
+                                    className="font-label-md text-[13px] text-on-surface-variant "
                                   >
                                     {auditor}
                                   </p>
                                 )
                               )
                             ) : (
-                              <p className="font-label-md text-[11px] text-on-surface-variant whitespace-nowrap">
+                              <p className="font-label-md text-[13px] text-on-surface-variant ">
                                 Unassigned
                               </p>
                             )}
@@ -1220,9 +1301,9 @@ setEditAuditors([]);
 
                         {/* Dates */}
 
-                        <td className="px-3 py-3">
+                        <td data-label="Dates" className="px-3 py-3">
 
-                          <p className="font-data-mono text-[11px] text-on-surface-variant whitespace-nowrap">
+                          <p className="font-data-mono text-sm text-on-surface-variant ">
 
                             {new Date(
                               audit.startDate
@@ -1255,14 +1336,14 @@ setEditAuditors([]);
 
                         {/* Coordinator */}
 
-                        <td className="px-3 py-3 font-body-md text-on-surface-variant whitespace-nowrap text-[12px]">
+                        <td data-label="Coordinator" className="px-3 py-3 font-body-md text-on-surface-variant  text-sm">
                           {audit.auditCoordinator ||
                             "—"}
                         </td>
 
                         {/* Pramukh */}
 
-                        <td className="px-3 py-3 font-body-md text-on-surface-variant whitespace-nowrap text-[12px]">
+                        <td data-label="Pramukh (recorded)" className="px-3 py-3 font-body-md text-on-surface-variant  text-sm">
                           {audit.prakalphaPramukh ||
                             "—"}
                         </td>
@@ -1270,10 +1351,10 @@ setEditAuditors([]);
                         {/* Mail */}
 
                         {showMailColumn && (
-                        <td className="px-3 py-3">
+                        <td data-label="Mail" className="px-3 py-3">
 
                           {audit.mailSent ? (
-                            <span className="flex items-center gap-1 text-secondary text-[11px] font-label-md whitespace-nowrap">
+                            <span className="flex items-center gap-1 text-secondary text-[13px] font-label-md ">
 
                               <span className="material-symbols-outlined text-[14px]">
                                 mark_email_read
@@ -1290,7 +1371,7 @@ setEditAuditors([]);
                                   audit
                                 )
                               }
-                              className="text-primary hover:underline text-[11px] inline-flex items-center whitespace-nowrap"
+                              className="text-primary hover:underline text-[13px] inline-flex items-center "
                             >
 
                               <span className="material-symbols-outlined text-[14px] mr-1">
@@ -1306,13 +1387,20 @@ setEditAuditors([]);
                         )}
 
                         {/* Status */}
-                        <td className="px-3 py-3 text-center">
+                        <td data-label="Status" className="px-3 py-3 text-center">
                           {canManage ? (
                             <div className="flex items-center justify-center">
                               {audit.status === "completed" ? (
-                                <span className="rounded-full bg-green-100 px-2.5 py-1 text-[10px] font-bold uppercase text-green-700">
-                                  Completed
-                                </span>
+                                <div className="flex flex-col items-start gap-1">
+                                  <span className="rounded-full bg-green-100 px-2.5 py-1 text-xs font-bold uppercase text-green-700">
+                                    Completed
+                                  </span>
+                                  {!audit.actualAuditAreas?.length && (
+                                    <button type="button" className="text-xs text-primary underline" onClick={() => openCompletionReview(audit)}>
+                                      Record Actual Areas
+                                    </button>
+                                  )}
+                                </div>
                               ) : canMarkCompleted(audit) ? (
                                 <div className="relative group">
                                   <button
@@ -1326,14 +1414,14 @@ setEditAuditors([]);
                                       task_alt
                                     </span>
                                   </button>
-                                  <div className="pointer-events-none absolute bottom-full left-1/2 z-20 mb-2 -translate-x-1/2 rounded bg-gray-900 px-2 py-1 text-[10px] whitespace-nowrap text-white opacity-0 transition-opacity group-hover:opacity-100">
+                                  <div className="pointer-events-none absolute bottom-full left-1/2 z-20 mb-2 -translate-x-1/2 rounded bg-gray-900 px-2 py-1 text-xs  text-white opacity-0 transition-opacity group-hover:opacity-100">
                                     Mark as Completed
                                   </div>
                                 </div>
                               ) : (
                                 <TooltipProvider><Tooltip><TooltipTrigger asChild>
                                   <span tabIndex={0} role="group" aria-label={`Complete Audit unavailable: ${eligibilityError || eligibility[String(audit.id || audit._id)]?.reason || 'Checking completion requirements…'}`} className="inline-flex cursor-help">
-                                    <button type="button" disabled aria-label="Complete Audit unavailable" className="whitespace-nowrap rounded-lg border px-2 py-1 text-xs opacity-60">Complete Audit</button>
+                                    <button type="button" disabled aria-label="Complete Audit unavailable" className=" rounded-lg border px-2 py-1 text-xs opacity-60">Complete Audit</button>
                                   </span>
                                 </TooltipTrigger><TooltipContent className="max-w-xs whitespace-normal">{eligibilityError || eligibility[String(audit.id || audit._id)]?.reason || 'Checking completion requirements…'}</TooltipContent></Tooltip></TooltipProvider>
                               )}
@@ -1343,7 +1431,7 @@ setEditAuditors([]);
                               {(() => {
                                 const stage = getStatus(audit);
                                 return (
-                                  <span className={`rounded-full px-2.5 py-1 text-[10px] font-bold uppercase whitespace-nowrap ${
+                                  <span className={`rounded-full px-2.5 py-1 text-xs font-bold uppercase  ${
                                     stage === "completed"
                                       ? "bg-green-100 text-green-700"
                                       : stage === "ongoing"
@@ -1365,18 +1453,27 @@ setEditAuditors([]);
                         {/* Actions */}
 
                         {showActionsColumn && (
-                          <td className="px-3 py-3">
+                          <td data-label="Actions" className="px-3 py-3">
 
-                            <div className="flex gap-2 whitespace-nowrap">
+                            <div className="flex flex-wrap gap-2 ">
                               {(audit.status !== 'completed' || allClearStatuses[String(audit._id || audit.id)] === 'approved') && ((currentUser.role === "auditor" && isMyLeadAssignment) ||
                                  (currentUser.role === "audit_coordinator" && audit.auditCoordinator === currentUser.name) || (["admin", "super_admin"].includes(currentUser.role) && Boolean(allClearStatuses[String(audit._id || audit.id)]))) && (
                                 <button type="button"
                                   onClick={() => navigate(`/zero-findings/${encodeURIComponent(String(audit._id || audit.id || ""))}`)}
-                                  className="rounded-lg border border-blue-200 bg-blue-50 px-2 py-1.5 text-[11px] font-semibold text-blue-800">
+                                  className="rounded-lg border border-blue-200 bg-blue-50 px-2 py-1.5 text-[13px] font-semibold text-blue-800">
                                   {allClearStatuses[String(audit._id || audit.id)] === "submitted" ? "All Clear Received" : "All Clear"}
                                 </button>
                               )}
 
+                              {audit.status !== "completed" &&
+                                (currentUser.role === "admin" || currentUser.role === "super_admin" ||
+                                  (currentUser.role === "audit_coordinator" && audit.auditCoordinator === currentUser.name) ||
+                                  audit.leadAuditorId === currentUser.id) && (
+                                <button type="button" onClick={() => openEdit(audit)}
+                                  className="rounded-lg p-1.5 hover:bg-surface-container" title="Edit Scheduled Audit" aria-label="Edit Scheduled Audit">
+                                  <span aria-hidden="true" className="material-symbols-outlined text-[18px]">edit</span>
+                                </button>
+                              )}
                               {canManage ? (
                                 <>
                                   {currentUser.role === "audit_coordinator" &&
@@ -1385,24 +1482,14 @@ setEditAuditors([]);
                                     (receivedFindings[String(audit._id || audit.id || "")]?.received ?? 0) > 0 && (
                                       <button type="button"
                                         onClick={() => navigate(`/coordinator-findings?scheduledAuditId=${encodeURIComponent(String(audit._id || audit.id || ""))}`)}
-                                        className="inline-flex items-center gap-1 rounded-lg border border-primary/30 px-3 py-1.5 text-[11px] font-semibold text-primary hover:bg-primary/5">
+                                        className="inline-flex items-center gap-1 rounded-lg border border-primary/30 px-3 py-1.5 text-[13px] font-semibold text-primary hover:bg-primary/5">
                                         Check Findings
-                                        <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px]">
+                                        <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-xs">
                                           {receivedFindings[String(audit._id || audit.id || "")]?.awaitingReview ?? 0} awaiting review
                                         </span>
                                       </button>
                                     )}
-                                  {audit.status !== "completed" && (
-                                    <button
-                                      onClick={() => openEdit(audit)}
-                                      className="p-1.5 rounded-lg hover:bg-surface-container"
-                                      title="Edit Scheduled Audit"
-                                    >
-                                      <span className="material-symbols-outlined text-[18px]">
-                                        edit
-                                      </span>
-                                    </button>
-                                  )}
+
 
                                   {audit.status !== "completed" &&
                                     (currentUser.role === "admin" ||
@@ -1448,7 +1535,7 @@ setEditAuditors([]);
                                           `/lead-findings?${params.toString()}`
                                         );
                                       }}
-                                      className="px-2 py-1.5 rounded-lg border border-primary/30 text-primary text-[11px] font-semibold hover:bg-primary/5 whitespace-nowrap"
+                                      className="px-2 py-1.5 rounded-lg border border-primary/30 text-primary text-[13px] font-semibold hover:bg-primary/5 "
                                     >
                                       Review Findings
                                     </button>
@@ -1459,7 +1546,7 @@ setEditAuditors([]);
                                       onClick={() =>
                                         openFindingDialog(audit)
                                       }
-                                      className="px-2 py-1.5 rounded-lg bg-primary text-white text-[11px] font-semibold hover:bg-primary/90 whitespace-nowrap"
+                                      className="px-2 py-1.5 rounded-lg bg-primary text-white text-[13px] font-semibold hover:bg-primary/90 "
                                     >
                                       Add Findings
                                     </button>
@@ -1923,6 +2010,9 @@ setEditAuditors([]);
                 </div>
               )}
 
+              <ScheduledAuditAreaFields audit={editTarget} startDate={editStartDate}
+                selected={editAuditAreas} onChange={setEditAuditAreas} disabled={saving || !canEditScope} />
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
 
                 <div>
@@ -1981,6 +2071,7 @@ setEditAuditors([]);
                 </label>
 
                 <select
+                  disabled={saving || !canEditScope}
                   value={
                     editCoordinator
                   }
@@ -1989,7 +2080,6 @@ setEditAuditors([]);
                       e.target.value
                     )
                   }
-                  disabled={saving}
                   className="w-full border border-outline-variant rounded-lg p-3 font-body-md focus:ring-2 focus:ring-primary/20 outline-none disabled:bg-gray-100"
                 >
 
@@ -2029,61 +2119,17 @@ setEditAuditors([]);
 
               </div>
 
-              <div>
-                <label className="font-label-md text-on-surface-variant block mb-1">Lead Auditor</label>
-                <select value={editLeadAuditor} onChange={(e) => setEditLeadAuditor(e.target.value)} disabled={saving} className="w-full border border-outline-variant rounded-lg p-3 font-body-md focus:ring-2 focus:ring-primary/20 outline-none disabled:bg-gray-100">
+              <label className="block text-sm font-semibold">Lead Auditor
+                <select value={editLeadAuditor} onChange={event => setEditLeadAuditor(event.target.value)}
+                  disabled={saving || !canEditScope} className="mt-1 w-full rounded-lg border border-outline-variant bg-white p-3">
                   <option value="">Select Lead Auditor</option>
-                  {editAuditors.filter((name) => auditors.includes(name)).map((name) => (
-                    <option key={name} value={name}>{name}</option>
-                  ))}
+                  {[...new Set([editTarget.leadAuditor, ...auditors, ...coordinatorUsers.map(person => person.name)].filter(Boolean))].map(name =>
+                    <option key={name}>{name}</option>)}
                 </select>
-              </div>
-
-              <div>
-
-                <label className="font-label-md text-on-surface-variant block mb-2">
-                  Auditors
-                </label>
-
-                {auditorDirectoryError && (
-                  <p role="alert" className="text-sm text-red-600 mb-2">
-                    {auditorDirectoryError}
-                  </p>
-                )}
-
-                <div className="flex flex-wrap gap-2">
-
-                  {auditors.map(
-                    (auditor) => (
-                      <button
-                        key={
-                          auditor
-                        }
-                        type="button"
-                        disabled={
-                          saving
-                        }
-                        onClick={() =>
-                          toggleAuditor(
-                            auditor
-                          )
-                        }
-                        className={`px-3 py-1.5 rounded-lg text-[12px] font-medium border-2 transition-all disabled:opacity-60 ${
-                          editAuditors.includes(
-                            auditor
-                          )
-                            ? "bg-primary text-on-primary border-primary"
-                            : "bg-white text-on-surface-variant border-outline-variant"
-                        }`}
-                      >
-                        {auditor}
-                      </button>
-                    )
-                  )}
-
-                </div>
-
-              </div>
+              </label>
+              {auditorDirectoryError && <p role="alert" className="text-sm text-error">{auditorDirectoryError}</p>}
+              <AuditTeamFields areas={editAuditAreas} available={auditors.filter(name => name !== editLeadAuditor)}
+                members={editAdditionalMembers} setMembers={setEditMembers} external={editExternal} setExternal={setEditExternal} disabled={saving} />
 
               <div className="flex gap-3 pt-2">
 
@@ -2103,7 +2149,7 @@ setEditAuditors([]);
                   onClick={
                     saveEdit
                   }
-                  disabled={saving}
+                  disabled={saving || !auditTeamReady(editAdditionalMembers, editExternal, editAuditAreas)}
                   className="flex-1 py-3 bg-primary text-on-primary rounded-lg font-label-md font-bold disabled:opacity-60"
                 >
                   {saving
@@ -2177,11 +2223,11 @@ setEditAuditors([]);
                 <div>
 
                   <h3 className="font-headline-sm font-bold text-on-surface">
-                    Verify Audit Details
+                    {completionTarget.status === "completed" ? "Record Actual Areas" : "Verify Audit Details"}
                   </h3>
 
                   <p className="font-body-md text-on-surface-variant mt-1">
-                    Please verify all details before marking this audit as completed.
+                    {completionTarget.status === "completed" ? "Confirm the areas covered on this completed visit." : "Please verify all details before marking this audit as completed."}
                   </p>
 
                 </div>
@@ -2369,6 +2415,15 @@ setEditAuditors([]);
 
               </div>
 
+              {completionTarget.status === "completed" ? (
+                <ScheduledAuditAreaFields audit={completionTarget} startDate={completionTarget.startDate}
+                  selected={actualAuditAreas} onChange={setActualAuditAreas} disabled={completing} label="Actual Areas Covered" />
+              ) : (
+                <AuditAreaChecklist label="Actual Areas Covered" options={completionTarget.auditAreas || []}
+                  selected={actualAuditAreas} onChange={setActualAuditAreas} disabled={completing} />
+              )}
+              <p className="text-xs">Select only areas that were audited, including areas with zero findings.</p>
+
               <label className="flex items-start gap-3 p-4 rounded-xl border border-amber-200 bg-amber-50 cursor-pointer">
 
                 <input
@@ -2390,7 +2445,7 @@ setEditAuditors([]);
                   </p>
 
                   <p className="text-xs text-on-surface-variant mt-1">
-                    After confirmation, this Scheduled Audit and its linked Audit Plan will be marked Completed.
+                    {completionTarget.status === "completed" ? "The confirmed areas will count toward annual coverage." : "After confirmation, this Scheduled Audit and its linked Audit Plan will be marked Completed."}
                   </p>
 
                 </div>
@@ -2420,6 +2475,7 @@ setEditAuditors([]);
                 Cancel
               </button>
 
+              {completionTarget.status !== "completed" && (
               <button
                 type="button"
                 disabled={completing}
@@ -2451,19 +2507,20 @@ setEditAuditors([]);
 
                 Edit Details
               </button>
+              )}
 
               <button
                 type="button"
                 onClick={confirmCompletion}
                 disabled={
                   completing ||
-                  !completionConfirmed
+                  !completionConfirmed || !actualAuditAreas.length
                 }
                 className="px-4 py-2 bg-green-600 text-white rounded-lg font-label-md font-bold hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {completing
                   ? "Completing..."
-                  : "Confirm & Mark Completed"}
+                  : completionTarget.status === "completed" ? "Save Actual Areas" : "Confirm & Mark Completed"}
               </button>
 
             </div>

@@ -1,8 +1,10 @@
 import test, { beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import Report from "../models/Report.js";
+import User from "../models/User.js";
+import Prakalpa from "../models/Prakalpa.js";
 import ScheduledAudit from "../models/ScheduledAudit.js";
-import { getReports, updateReport, sendReportToPrakalpa } from "../services/reportService.js";
+import { getReports, updateReport, sendReportToPrakalpa, verifyAndCloseReport, closeVerifiedReport } from "../services/reportService.js";
 import routes from "../routes/reportRoutes.js";
 
 const original = { reportFind: Report.find, reportById: Report.findById, auditById: ScheduledAudit.findById };
@@ -40,7 +42,7 @@ test("unassigned Coordinators and operational roles cannot edit another report",
 });
 
 test("closed and submitted-action reports retain lifecycle barriers", async () => {
-  for (const workflowStatus of ["verified_closed", "action_submitted"]) {
+  for (const workflowStatus of ["verified_closed", "action_submitted", "action_verified"]) {
     report.workflowStatus = workflowStatus;
     await assert.rejects(updateReport("report", { findings: "Attack" }, { role: "audit_coordinator", name: "Assigned Coordinator" }), { statusCode: 409 });
   }
@@ -55,4 +57,29 @@ test("formal closure and Manager action endpoints preserve separation of duties"
       assert.equal(error.statusCode, 403);
     }
   }
+});
+
+test("another coordinator verifies before the assigned dual-role Pramukh can close", async (t) => {
+  const coordinator = { role: "audit_coordinator", name: "Assigned Coordinator" };
+  const dual = { _id: "dual", name: "Vani", role: "audit_coordinator", additionalManager: true,
+    active: true, assignedPrakalpas: ["Maintenance"] };
+  const pramukh = { ...dual, role: "prakalpa_manager" };
+  const lookup = records => ({ select() { return this; }, lean: async () => records });
+  t.mock.method(User, "find", () => lookup([dual]));
+  t.mock.method(Prakalpa, "find", () => lookup([{ name: "Maintenance" }]));
+  ScheduledAudit.findById = async () => ({ prakalpa: "Maintenance", auditCoordinator: dual.name });
+  report.workflowStatus = "action_submitted";
+
+  await assert.rejects(verifyAndCloseReport("report", {}, dual), { statusCode: 403 });
+  await assert.rejects(closeVerifiedReport("report", pramukh), { statusCode: 409 });
+  ScheduledAudit.findById = async () => ({ prakalpa: "Maintenance", auditCoordinator: coordinator.name });
+  await verifyAndCloseReport("report", {}, coordinator);
+  assert.equal(report.workflowStatus, "action_verified");
+  assert.equal(report.status, "open");
+  assert.equal(report.verifiedBy, coordinator.name);
+  await assert.rejects(closeVerifiedReport("report", { ...pramukh, _id: "other" }), { statusCode: 404 });
+  await closeVerifiedReport("report", pramukh);
+  assert.equal(report.status, "closed");
+  assert.equal(report.closedBy, dual.name);
+  assert.deepEqual(report.workflowHistory.map(entry => entry.action), ["action_verified", "verified_closed"]);
 });

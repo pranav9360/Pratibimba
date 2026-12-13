@@ -29,10 +29,16 @@ const navItems: NavItem[] = [
     ],
   },
   {
+    label: "Annual Audit Scope",
+    href: "/annual-audit-scope",
+    icon: "fact_check",
+    roles: ["super_admin", "admin", "audit_coordinator"],
+  },
+  {
     label: "Audit Plan",
     href: "/audit-plan",
     icon: "event_note",
-    roles: ["admin", "audit_coordinator"],
+    roles: ["admin", "audit_coordinator", "auditor"],
   },
   {
     label: "Audit Calendar",
@@ -49,6 +55,7 @@ const navItems: NavItem[] = [
     href: "/scheduled-audits",
     icon: "pending_actions",
     roles: [
+      "prakalpa_manager",
       "audit_coordinator",
       "auditor",
       "admin",
@@ -67,6 +74,16 @@ const navItems: NavItem[] = [
     roles: ["auditor"],
   },
   {
+    label: "Checklist",
+    href: "/checklist",
+    icon: "checklist",
+    roles: [
+      "audit_coordinator",
+      "auditor",
+      "admin",
+    ],
+  },
+  {
     label: "All Reports",
     href: "/all-reports",
     icon: "fact_check",
@@ -83,16 +100,6 @@ const navItems: NavItem[] = [
     roles: [
       "audit_coordinator",
       "prakalpa_manager",
-      "auditor",
-      "admin",
-    ],
-  },
-  {
-    label: "Checklist",
-    href: "/checklist",
-    icon: "checklist",
-    roles: [
-      "audit_coordinator",
       "auditor",
       "admin",
     ],
@@ -160,58 +167,33 @@ export function SideNav() {
     isRoleAllowed(currentUser?.role || "", item.roles)
   );
 
-  const roleLabel =
-    ROLE_LABELS[currentUser?.role] ??
-    currentUser?.role ??
-    "User";
-
-  const initials = currentUser?.name
-    ? currentUser.name
-        .split(" ")
-        .map((n) => n[0])
-        .join("")
-        .slice(0, 2)
-    : "U";
-
   return (
     <>
-      <aside className="hidden md:flex fixed left-0 top-0 h-full w-[240px] bg-secondary shadow-md flex-col py-5 z-50">
+      <aside className="hidden md:flex fixed left-0 top-0 h-full w-[240px] bg-blue-950 shadow-md flex-col py-5 z-50">
 
-        <div className="px-5 mb-3">
+        <div className="mb-3 border-b border-white/10 px-5 pb-4">
 
           <div className="flex justify-center mb-1">
-            <img
-              src={pratibimbaLogo}
-              alt="Pratibimba"
-              className="w-[85px] h-auto object-contain"
-            />
+            <div className="relative w-[85px]">
+              <img src={pratibimbaLogo} alt="Pratibimba" className="block h-auto w-full" />
+              {/* Recolor only the wordmark below the emblem in the shared logo asset. */}
+              <img
+                src={pratibimbaLogo}
+                alt=""
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 h-full w-full brightness-0 invert"
+                style={{ clipPath: "polygon(0 79.6%, 25% 79.6%, 25% 82%, 58.8% 82%, 58.8% 82.4%, 65.4% 82.4%, 65.4% 82%, 100% 82%, 100% 100%, 0 100%)" }}
+              />
+            </div>
           </div>
 
-          <p className="font-label-md text-on-secondary/60 uppercase tracking-widest text-[10px] text-center">
+          <p className="font-label-md text-blue-100 uppercase tracking-widest text-[10px] text-center">
             IQA Management System
           </p>
 
-          <div className="mt-4 flex items-center gap-2 bg-white/10 rounded-lg px-3 py-2">
-
-            <div className="w-7 h-7 rounded-full bg-primary flex items-center justify-center text-on-primary font-bold text-[10px] shrink-0">
-              {initials}
-            </div>
-
-            <div className="flex-1 min-w-0">
-
-              <p className="text-on-secondary font-label-md font-bold truncate text-[12px]">
-                {currentUser?.name}
-              </p>
-
-              <p className="text-on-secondary/60 text-[10px] font-medium">
-                {roleLabel}
-              </p>
-
-            </div>
-          </div>
         </div>
 
-        <nav className="flex-1 space-y-0.5 overflow-y-auto px-2">
+        <nav aria-label="Main navigation" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-3 [scrollbar-width:thin] [scrollbar-color:#64748b_transparent]">
 
           {visible.map((item) => {
             const isActive =
@@ -222,14 +204,15 @@ export function SideNav() {
               <Link
                 key={item.href}
                 href={item.href}
+                aria-current={isActive ? "page" : undefined}
                 className={clsx(
-                  "flex items-center gap-3 px-4 py-2.5 rounded-lg transition-all duration-150",
+                  "flex items-center gap-3 rounded-lg border-l-2 px-3 py-2.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-sky-300",
                   isActive
-                    ? "bg-white/20 text-on-secondary font-bold border-l-[3px] border-primary-fixed-dim"
-                    : "text-on-secondary/70 font-medium hover:bg-white/10 hover:text-on-secondary"
+                    ? "border-sky-300 bg-white/15 font-semibold text-white"
+                    : "border-transparent font-medium text-slate-200 hover:bg-white/10 hover:text-white"
                 )}
               >
-                <span className="material-symbols-outlined text-[19px]">
+                <span aria-hidden="true" className="material-symbols-outlined text-[19px]">
                   {item.icon}
                 </span>
 

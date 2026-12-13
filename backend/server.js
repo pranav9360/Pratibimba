@@ -13,6 +13,7 @@ import accountRoutes from "./routes/accountRoutes.js";
 import roleRoutes from "./routes/roleRoutes.js";
 import domainRoutes from "./routes/domainRoutes.js";
 import prakalpaRoutes from "./routes/prakalpaRoutes.js";
+import annualAuditScopeRoutes from "./routes/annualAuditScopeRoutes.js";
 import locationRoutes from "./routes/locationRoutes.js";
 import userRoutes from "./routes/userRoutes.js";
 import auditPlanRoutes from "./routes/auditPlanRoutes.js";
@@ -126,6 +127,7 @@ app.use("/api/v1/account", accountRoutes);
 app.use("/api/v1/roles", roleRoutes);
 app.use("/api/v1/domains", domainRoutes); // temporary legacy compatibility
 app.use("/api/v1/prakalpas", prakalpaRoutes);
+app.use("/api/v1/annual-audit-scopes", annualAuditScopeRoutes);
 app.use("/api/v1/locations", locationRoutes);
 app.use("/api/v1/users", userRoutes);
 app.use("/api/v1/audit-plans", auditPlanRoutes);

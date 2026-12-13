@@ -61,6 +61,10 @@ const scheduledAuditSchema =
         trim: true,
       },
 
+      leadAuditorId: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+      teamAssignments: [{ _id: false, name: String, auditAreas: [String] }],
+      externalAuditors: [{ _id: false, name: String, organisation: String, auditAreas: [String] }],
+
       workflowMode: {
         type: String,
         enum: ["legacy", "consolidated"],
@@ -78,6 +82,10 @@ const scheduledAuditSchema =
         type: [String],
         default: [],
       },
+
+      actualAuditAreas: { type: [String], default: undefined },
+      actualAreasConfirmedAt: Date,
+      actualAreasConfirmedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
 
       purpose: {
         type: String,

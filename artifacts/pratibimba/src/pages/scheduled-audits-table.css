@@ -1,0 +1,55 @@
+.scheduled-audits-table td,
+.scheduled-audits-table th {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1535px) {
+  .scheduled-audits-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .scheduled-audits-table,
+  .scheduled-audits-table tbody {
+    display: block;
+  }
+
+  .scheduled-audits-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 0.5rem;
+  }
+
+  .scheduled-audits-table td {
+    display: block;
+    min-width: 0;
+    text-align: left;
+  }
+
+  .scheduled-audits-table td::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 0.25rem;
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+
+  .scheduled-audits-table [data-label="Status"] > div {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 1023px) {
+  .scheduled-audits-table tbody tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 479px) {
+  .scheduled-audits-table tbody tr {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

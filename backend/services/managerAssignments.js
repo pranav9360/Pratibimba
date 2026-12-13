@@ -2,6 +2,14 @@ import User from "../models/User.js";
 import Prakalpa from "../models/Prakalpa.js";
 import AppError from "../utils/AppError.js";
 
+export const hasManagerRole = user =>
+  user?.role === "prakalpa_manager" ||
+  (user?.role === "audit_coordinator" && user.additionalManager === true);
+
+export const managerRoleFilter = {
+  $or: [{ role: "prakalpa_manager" }, { role: "audit_coordinator", additionalManager: true }],
+};
+
 const normalize = value => typeof value === "string" ? value.trim() : "";
 const reconciliation = message => new AppError(`Manager assignment reconciliation required: ${message}`, 409);
 
@@ -20,7 +28,8 @@ export const managerAssignments = user => {
 };
 
 export const managerMutationRequested = (target, fields) =>
-  (target?.role === "prakalpa_manager" || fields.role === "prakalpa_manager") && (
+  (hasManagerRole(target) || hasManagerRole({ role: fields.role ?? target?.role, additionalManager: fields.additionalManager ?? target?.additionalManager })) && (
+    (fields.additionalManager !== undefined && fields.additionalManager !== Boolean(target?.additionalManager)) ||
     (fields.role !== undefined && fields.role !== target?.role) ||
     (fields.active !== undefined && fields.active !== target?.active) ||
     (fields.prakalpa !== undefined && fields.prakalpa !== (target?.prakalpa || "")) ||
@@ -29,13 +38,13 @@ export const managerMutationRequested = (target, fields) =>
 
 export const prepareManagerAssignments = (fields, target = null) => {
   const role = fields.role ?? target?.role;
-  if (role !== "prakalpa_manager") {
-    if (target?.role === "prakalpa_manager") return { ...fields, prakalpa: "", assignedPrakalpas: [] };
+  if (!hasManagerRole({ role, additionalManager: fields.additionalManager ?? target?.additionalManager })) {
+    if (hasManagerRole(target)) return { ...fields, prakalpa: "", assignedPrakalpas: [] };
     return fields;
   }
   const explicitArray = Object.hasOwn(fields, "assignedPrakalpas");
   const explicitScalar = Object.hasOwn(fields, "prakalpa");
-  if (target && target.role !== "prakalpa_manager" && !explicitArray && !explicitScalar && (fields.active ?? target.active ?? true) === true) {
+  if (target && !hasManagerRole(target) && !fields.additionalManager && !explicitArray && !explicitScalar && (fields.active ?? target.active ?? true) === true) {
     throw new AppError("Select Prakalpas for the new Manager.", 400);
   }
   let names;
@@ -43,16 +52,16 @@ export const prepareManagerAssignments = (fields, target = null) => {
     names = managerAssignments({ assignedPrakalpas: fields.assignedPrakalpas, prakalpa: "" });
     if (explicitScalar && normalize(fields.prakalpa) && !names.includes(normalize(fields.prakalpa))) throw reconciliation("the supplied compatibility field is not in the authoritative list.");
   } else if (explicitScalar) {
-    const previous = target?.role === "prakalpa_manager" ? managerAssignments(target) : [];
+    const previous = hasManagerRole(target) ? managerAssignments(target) : [];
     if (previous.length > 1) throw new AppError("Supply the complete assignment list; a scalar edit cannot replace multiple Prakalpas.", 409);
     names = managerAssignments({ prakalpa: fields.prakalpa });
-  } else names = target?.role === "prakalpa_manager" ? managerAssignments(target) : [];
+  } else names = hasManagerRole(target) ? managerAssignments(target) : [];
   return { ...fields, assignedPrakalpas: names, prakalpa: names[0] || "" };
 };
 
 export const readAssignmentState = async session => {
   // Sequential reads: a MongoDB transaction session must not execute parallel queries.
-  let users = User.find({ role: "prakalpa_manager" }).select("_id name email role active prakalpa assignedPrakalpas");
+  let users = User.find(managerRoleFilter).select("_id name email role additionalManager active prakalpa assignedPrakalpas");
   let prakalpas = Prakalpa.find({}).select("_id name active");
   if (session) { users = users.session(session); prakalpas = prakalpas.session(session); }
   return { users: await users.lean(), prakalpas: await prakalpas.lean() };
@@ -93,10 +102,10 @@ export const validateAssignmentState = (state, affectedNames, affectedUsers = []
 
 export const validateManagerMutation = async (before, after, session) => {
   // A newly created account can await its first Prakalpa; it grants no access.
-  if (!before && after?.role === "prakalpa_manager" && !managerAssignments(after).length) return;
+  if (!hasManagerRole(before) && hasManagerRole(after) && !managerAssignments(after).length) return;
   const names = new Set();
   for (const user of [before, after]) {
-    if (user?.role === "prakalpa_manager") for (const name of managerAssignments(user)) names.add(name);
+    if (hasManagerRole(user)) for (const name of managerAssignments(user)) names.add(name);
   }
   validateAssignmentState(await readAssignmentState(session), names, [after?._id || before?._id]);
 };
@@ -109,7 +118,7 @@ export const authorizedManagerPrakalpas = async user => {
   catch { throw new AppError("Manager assignments require administrative reconciliation.", 403); }
   if (!names.length) throw new AppError("No Prakalpa is assigned to this Prakalpa Manager.", 403);
   const projects = await Prakalpa.find({ active: true, name: { $in: names } }).select("name").lean();
-  const managers = await User.find({ active: true, role: "prakalpa_manager" }).select("_id prakalpa assignedPrakalpas").lean();
+  const managers = await User.find({ active: true, ...managerRoleFilter }).select("_id prakalpa assignedPrakalpas").lean();
   return projects.map(p => p.name).filter(name => {
     const owners = managers.filter(manager => [manager.prakalpa, ...(Array.isArray(manager.assignedPrakalpas) ? manager.assignedPrakalpas : [])].some(n => normalize(n) === name));
     if (owners.length !== 1 || String(owners[0]._id) !== String(user._id)) return false;
@@ -122,13 +131,13 @@ export const authorizedManagerPrakalpas = async user => {
 export const transferReleasedAssignments = async (before, after, replacementId, session) => {
   if (!replacementId) return null;
   if (!/^[a-f0-9]{24}$/i.test(replacementId)) throw new AppError("Select a valid replacement Manager.", 400);
-  if (before.role !== "prakalpa_manager" || before.active !== true || String(before._id) === replacementId) throw new AppError("Select a different active replacement Manager for released assignments.", 400);
-  const retained = after.role === "prakalpa_manager" && after.active === true ? managerAssignments(after) : [];
+  if (!hasManagerRole(before) || before.active !== true || String(before._id) === replacementId) throw new AppError("Select a different active replacement Manager for released assignments.", 400);
+  const retained = hasManagerRole(after) && after.active === true ? managerAssignments(after) : [];
   const released = managerAssignments(before).filter(name => !retained.includes(name));
   const active = await Prakalpa.find({ active: true, name: { $in: released } }).select("name").session(session).lean();
   if (!active.length) throw new AppError("There are no released active Prakalpas to transfer.", 400);
   const replacement = await User.findById(replacementId).session(session);
-  if (!replacement || replacement.role !== "prakalpa_manager" || replacement.active !== true) throw new AppError("Select an existing active replacement Manager.", 400);
+  if (!replacement || !hasManagerRole(replacement) || replacement.active !== true) throw new AppError("Select an existing active replacement Manager.", 400);
   const previous = { role: replacement.role, active: replacement.active, prakalpa: replacement.prakalpa || "", assignedPrakalpas: [...(replacement.assignedPrakalpas || [])] };
   const names = [...new Set([...managerAssignments(replacement), ...active.map(p => p.name)])];
   replacement.assignedPrakalpas = names; replacement.prakalpa = names[0] || "";

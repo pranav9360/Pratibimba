@@ -1,5 +1,7 @@
 import asyncHandler from "../middleware/asyncHandler.js";
 import ApiResponse from "../utils/ApiResponse.js";
+import AppError from "../utils/AppError.js";
+import { buildIqaSummaryPdf } from "../services/iqaSummaryPdf.js";
 
 import * as reportService from "../services/reportService.js";
 
@@ -30,6 +32,23 @@ export const getReports = asyncHandler(async (req, res) => {
       reports
     )
   );
+});
+
+export const downloadIqaSummaryPDF = asyncHandler(async (req, res) => {
+  const { iqaNumber } = req.params;
+  const accessibleReports = await reportService.getReports(req.user);
+  const reports = accessibleReports.filter(report => report.iqaNumber === iqaNumber);
+  if (!reports.length) throw new AppError("Audit summary not found", 404);
+  reports.sort((a, b) => String(a.iqrNumber || a.iarNumber || "").localeCompare(
+    String(b.iqrNumber || b.iarNumber || ""), "en", { numeric: true }
+  ));
+
+  const doc = buildIqaSummaryPdf(reports);
+  const safeNumber = iqaNumber.replace(/[^a-zA-Z0-9_-]/g, "_");
+  res.attachment(`IQA-Summary-${safeNumber}.pdf`).type("application/pdf");
+  doc.on("error", error => res.destroy(error));
+  doc.pipe(res);
+  doc.end();
 });
 
 export const getReportById = asyncHandler(async (req, res) => {
@@ -220,9 +239,14 @@ export const verifyAndCloseReport =
       res.json(
         new ApiResponse(
           200,
-          "Corrective action verified and IQR closed successfully",
+          "Corrective action verified. Awaiting Pramukh closure.",
           report
         )
       );
     }
   );
+
+export const closeVerifiedReport = asyncHandler(async (req, res) => {
+  const report = await reportService.closeVerifiedReport(req.params.id, req.user);
+  res.json(new ApiResponse(200, "IQR closed", report));
+});

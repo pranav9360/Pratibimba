@@ -20,8 +20,8 @@ test("Admin can select a Coordinator and Auditor from the minimal directory, pla
   let plan, scheduled;
   try {
     User.find = filter => {
-      if (filter.role === "prakalpa_manager") return { select() { return this; }, lean: async () => [{ _id: "manager", name: "Manager Pramukh", email: "manager@example.test", prakalpa: "Test Prakalpa", assignedPrakalpas: ["Test Prakalpa"] }] };
-      assert.deepEqual(filter, { active: true, role: { $in: ["auditor", "audit_coordinator"] } });
+      if (filter.$or?.some(role => role.role === "prakalpa_manager")) return { select() { return this; }, lean: async () => [{ _id: "manager", name: "Manager Pramukh", email: "manager@example.test", prakalpa: "Test Prakalpa", assignedPrakalpas: ["Test Prakalpa"] }] };
+      assert.deepEqual(filter, { active: true, $or: [{ role: { $in: ["auditor", "audit_coordinator"] } }, { role: "admin", additionalCoordinator: true }] });
       return { select(fields) { assert.equal(fields, "_id name role"); return this; }, sort() { return this; },
         lean: async () => [coordinator, auditor] };
     };

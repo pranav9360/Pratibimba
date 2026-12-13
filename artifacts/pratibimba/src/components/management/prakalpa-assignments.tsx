@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getPrakalpas, type Prakalpa } from "../../services/prakalpaService";
 
-type AssignmentUser = { prakalpa?: string; assignedPrakalpas?: string[] };
+type AssignmentUser = { additionalManager?: boolean; prakalpa?: string; assignedPrakalpas?: string[] };
 export function assignmentNames(user: AssignmentUser): string[] {
   const raw = user.assignedPrakalpas ?? [];
   if (!Array.isArray(raw) || raw.some(name => typeof name !== "string" || !name.trim())) return [];
@@ -38,7 +38,7 @@ export function PrakalpaAssignments({ value, onChange, onReady, managers = [], u
       {projects.length === 0 && <p>No active Prakalpas available. Create this Manager account, then assign it in Prakalpa Management.</p>}
       <div className="space-y-1">
         {projects.filter(p => p.name.toLowerCase().includes(search.toLowerCase())).map(p => {
-          const unavailable = managers.some(manager => manager.active && manager.role === "prakalpa_manager" && manager.id !== userId &&
+          const unavailable = managers.some(manager => manager.active && (manager.role === "prakalpa_manager" || manager.additionalManager) && manager.id !== userId &&
             [manager.prakalpa, ...(manager.assignedPrakalpas || [])].includes(p.name));
           return <label key={p._id || p.name} className="flex items-center gap-2 py-2">
           <input type="checkbox" disabled={unavailable} checked={value.includes(p.name)} onChange={event => onChange(event.target.checked ? [...new Set([...value, p.name])] : value.filter(name => name !== p.name))} />{p.name}{unavailable ? " — assigned to another Manager; reassign in Prakalpa Management" : ""}

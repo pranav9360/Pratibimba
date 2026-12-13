@@ -14,6 +14,7 @@ const original = { user: User.findById, users: User.find, projects: Prakalpa.fin
   locations: Location.find, verify: jwt.verify };
 let users, projects, locations, failReads, server, base;
 const matches = (record, filter) => Object.entries(filter).every(([key, value]) =>
+  key === "$or" ? value.some(condition => matches(record, condition)) :
   value?.$in ? value.$in.includes(record[key]) : record[key] === value);
 const query = records => ({ select() { return this; }, sort() { return this; }, lean() { return this; },
   then(ok, bad) { return Promise.resolve(records).then(ok, bad); } });

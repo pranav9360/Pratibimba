@@ -21,6 +21,7 @@ import {
   downloadReportActionProof,
   returnReportToPrakalpa,
   verifyAndCloseReport,
+  closeVerifiedReport,
 } from "../services/reportService";
 import {
   getScheduledAudits,
@@ -424,9 +425,22 @@ export default function OpenReportsPage() {
       await loadReports();
       setDetailTarget(null);
       setVerificationRemarks("");
-      setWorkflowNotice({ title: "IQR Verified & Closed", message: `${closedIqrNumber} has been verified and formally closed.`, kind: "success" });
-    } catch (error) { logRequestError("Report request failed", error); setWorkflowNotice({ title: "Closure Failed", message: getRequestErrorMessage(error, "Unable to verify and close this IQR. Please try again."), kind: "error" }); }
+      setWorkflowNotice({ title: "Corrective Action Verified", message: `${closedIqrNumber} has been verified and is ready for the Pramukh to close.`, kind: "success" });
+    } catch (error) { logRequestError("Report request failed", error); setWorkflowNotice({ title: "Closure Failed", message: getRequestErrorMessage(error, "Unable to verify this IQR. Please try again."), kind: "error" }); }
     finally { setProcessingVerification(false); }
+  };
+
+  const handlePramukhClose = async (report: Report) => {
+    if (!window.confirm(`Close ${report.iqrNumber} after coordinator verification?`)) return;
+    setProcessingVerification(true);
+    try {
+      await closeVerifiedReport(report._id);
+      await loadReports();
+      setDetailTarget(null);
+      setWorkflowNotice({ title: "IQR Closed", message: `${report.iqrNumber} has been closed.`, kind: "success" });
+    } catch (error) {
+      setWorkflowNotice({ title: "Closure Failed", message: getRequestErrorMessage(error, "Unable to close the IQR."), kind: "error" });
+    } finally { setProcessingVerification(false); }
   };
 
   const isAuditor = currentUser.role === "auditor";
@@ -993,6 +1007,9 @@ export default function OpenReportsPage() {
                                       >
                                         <span className="material-symbols-outlined text-[18px]">send</span>
                                       </button>
+                                    ) : isManager && report.workflowStatus === "action_verified" ? (
+                                      <button type="button" disabled={processingVerification} onClick={event => { event.stopPropagation(); void handlePramukhClose(report); }}
+                                        className="rounded-lg bg-emerald-700 px-3 py-2 text-xs text-white disabled:opacity-50">Close IQR</button>
                                     ) : isManager && report.workflowStatus === "action_submitted" ? (
                                       <span
                                         className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-slate-100 text-slate-500 cursor-default"
@@ -1007,7 +1024,7 @@ export default function OpenReportsPage() {
                                     {isCoordinator && report.workflowStatus === "action_submitted" ? (
                                       <button type="button" onClick={(event) => { event.stopPropagation(); handleViewReport(report); }}
                                         className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                                        title="Review Actions Taken / Verify & Close" aria-label={`Review ${report.iqrNumber}`}>
+                                        title="Review Actions Taken / Verify" aria-label={`Review ${report.iqrNumber}`}>
                                         <span className="material-symbols-outlined text-[18px]">task_alt</span>
                                       </button>
                                     ) : isCoordinator && ["sent_to_prakalpa", "returned_to_prakalpa"].includes(report.workflowStatus || "") ? (
@@ -1298,7 +1315,7 @@ export default function OpenReportsPage() {
                     <button type="button" disabled={processingVerification} onClick={() => setWorkflowConfirm("return")}
                       className="rounded-lg border border-amber-400 px-4 py-2 text-amber-800 disabled:opacity-50">Return to Prakalpa Manager</button>
                     <button type="button" disabled={processingVerification} onClick={() => setWorkflowConfirm("close")}
-                      className="rounded-lg bg-emerald-700 px-4 py-2 text-white disabled:opacity-50">Verify &amp; Close IQR</button>
+                      className="rounded-lg bg-emerald-700 px-4 py-2 text-white disabled:opacity-50">Verify Corrective Action</button>
                   </div>
                 </div>
               )}
@@ -1366,14 +1383,14 @@ export default function OpenReportsPage() {
       {workflowConfirm && detailTarget && isCoordinator && (
         <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Coordinator confirmation">
           <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl space-y-4 max-h-[85vh] overflow-y-auto overscroll-contain">
-            <h3 className="text-lg font-bold text-on-surface">{workflowConfirm === "return" ? "Return to Prakalpa Manager?" : `Verify & Close ${detailTarget.iqrNumber}?`}</h3>
-            <p className="text-sm text-on-surface-variant">{workflowConfirm === "return" ? `Return ${detailTarget.iqrNumber} to the Prakalpa Manager for correction? The IQR will remain open and your remarks will be saved.` : `Verify the submitted Actions Taken and formally close ${detailTarget.iqrNumber}? Only this IQR will be closed.`}</p>
+            <h3 className="text-lg font-bold text-on-surface">{workflowConfirm === "return" ? "Return to Prakalpa Manager?" : `Verify ${detailTarget.iqrNumber}?`}</h3>
+            <p className="text-sm text-on-surface-variant">{workflowConfirm === "return" ? `Return ${detailTarget.iqrNumber} to the Prakalpa Manager for correction? The IQR will remain open and your remarks will be saved.` : `Verify the submitted Actions Taken for ${detailTarget.iqrNumber}? The Pramukh can then close the report.`}</p>
             {workflowConfirm === "return" && !verificationRemarks.trim() && <p className="text-sm text-error">Coordinator remarks are required to return an IQR.</p>}
             <div className="flex justify-end gap-3">
               <button type="button" disabled={processingVerification} onClick={() => setWorkflowConfirm(null)} className="rounded-lg border border-outline-variant px-4 py-2">Cancel</button>
               <button type="button" disabled={processingVerification || (workflowConfirm === "return" && !verificationRemarks.trim())}
                 onClick={async () => { const operation = workflowConfirm; setWorkflowConfirm(null); if (operation === "return") await handleCoordinatorReturn(); else await handleCoordinatorClose(); }}
-                className="rounded-lg bg-primary px-4 py-2 text-white disabled:opacity-50">{processingVerification ? "Processing..." : workflowConfirm === "return" ? "Confirm Return" : "Confirm & Close IQR"}</button>
+                className="rounded-lg bg-primary px-4 py-2 text-white disabled:opacity-50">{processingVerification ? "Processing..." : workflowConfirm === "return" ? "Confirm Return" : "Confirm Verification"}</button>
             </div>
           </div>
         </div>

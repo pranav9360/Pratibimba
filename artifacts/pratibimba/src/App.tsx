@@ -1,3 +1,4 @@
+import ChecklistPage from "./pages/checklist";
 import { Switch, Route, Router as WouterRouter, Redirect } from "wouter";
 import { AppProvider } from "./context/app-context";
 import { SideNav } from "./components/side-nav";
@@ -14,6 +15,7 @@ import ResetPasswordPage from "./pages/reset-password";
 
 import DashboardPage from "./pages/dashboard";
 import AuditPlanPage from "./pages/audit-plan";
+import AnnualAuditScopePage from "./pages/annual-audit-scope";
 import AuditCalendarPage from "./pages/audit-calendar";
 import ScheduledAuditsPage from "./pages/scheduled-audits";
 import EditScheduledAuditPage from "./pages/edit-scheduled-audit";
@@ -145,8 +147,16 @@ function ProtectedRouter() {
 
       <Route path="/audit-plan">
         <DashboardLayout>
-            <RoleRouteGuard allowedRoles={["admin", "audit_coordinator"]}>
+            <RoleRouteGuard allowedRoles={["admin", "audit_coordinator", "auditor"]}>
             <AuditPlanPage />
+          </RoleRouteGuard>
+        </DashboardLayout>
+      </Route>
+
+      <Route path="/annual-audit-scope">
+        <DashboardLayout>
+          <RoleRouteGuard allowedRoles={["admin", "audit_coordinator"]}>
+            <AnnualAuditScopePage />
           </RoleRouteGuard>
         </DashboardLayout>
       </Route>
@@ -168,7 +178,7 @@ function ProtectedRouter() {
       </Route>
       <Route path="/scheduled-audits">
         <DashboardLayout>
-            <RoleRouteGuard allowedRoles={["audit_coordinator", "auditor", "admin"]}>
+            <RoleRouteGuard allowedRoles={["audit_coordinator", "auditor", "admin", "prakalpa_manager"]}>
             <ScheduledAuditsPage />
           </RoleRouteGuard>
         </DashboardLayout>
@@ -279,11 +289,7 @@ function ProtectedRouter() {
               "admin",
             ]}
           >
-          <div className="p-8">
-            <h2 className="font-headline-md">
-              Checklist — Coming Soon
-            </h2>
-          </div>
+          <ChecklistPage />
           </RoleRouteGuard>
         </DashboardLayout>
       </Route>

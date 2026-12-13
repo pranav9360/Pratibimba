@@ -122,6 +122,9 @@ export type Role =
 export type ManagerDesignation = "" | "Pramukh" | "Pradhanacharya";
 
 export interface AppUser {
+  additionalCoordinator?: boolean;
+  additionalManager?: boolean;
+  coordinatorAuditAreas?: string[];
   designation?: ManagerDesignation;
   id: string;
   name: string;
@@ -135,6 +138,9 @@ export interface AppUser {
 }
 
 export interface CurrentUser {
+  additionalCoordinator?: boolean;
+  additionalManager?: boolean;
+  coordinatorAuditAreas?: string[];
   id: string;
   name: string;
   email: string;
@@ -162,6 +168,10 @@ export interface AuditPlan {
   prakalpa: string;
   location: string;
   sublocation?: string;
+  leadAuditorId?: string;
+  leadAuditor?: string;
+  planningYear?: number;
+  planningQuarter?: number;
   auditPlannedDate: string;
   auditCoordinator: string;
   auditCoordinatorId?: string;
@@ -185,6 +195,9 @@ export interface ScheduledAudit {
   startDate: string;
   endDate: string;
   auditors: string[];
+  leadAuditorId?: string;
+  teamAssignments?: { name: string; auditAreas: string[] }[];
+  externalAuditors?: { name: string; organisation: string; auditAreas: string[] }[];
   leadAuditor: string;
   prakalpa: string;
   location: string;
@@ -196,6 +209,7 @@ export interface ScheduledAudit {
   auditCoordinator: string;
   prakalphaPramukh: string;
   auditAreas: string[];
+  actualAuditAreas?: string[];
   workflowMode?: string;
   mailSent?: boolean;
   status?: "upcoming" | "ongoing" | "completed";
@@ -512,7 +526,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setScheduledAudits([...freshScheduled]);
       setReports([...freshReports]);
 
-      if (currentUser && ["super_admin", "admin", "audit_coordinator"].includes(currentUser.role)) {
+      if (currentUser && ["super_admin", "admin", "audit_coordinator", "auditor"].includes(currentUser.role)) {
       try {
         const response = await getAuditPersonDirectory();
 

@@ -1,3 +1,7 @@
+import { resolveLeadAuditor, resolveAuditTeam } from "./auditTeam.js";
+import AnnualAuditScope from "../models/AnnualAuditScope.js";
+import Prakalpa from "../models/Prakalpa.js";
+import { authorizedManagerPrakalpas } from "./managerAssignments.js";
 import { withAuditWrite, assertAuditHistoryCanBeRemoved } from './legacyAuditWriteBarrier.js';
 import { assertAuditEndReached, assertScheduledAuditOutcome } from "./scheduledAuditOutcome.js";
 import ZeroFindingDeclaration from "../models/ZeroFindingDeclaration.js";
@@ -28,7 +32,7 @@ import { sendMail } from "./emailService.js";
 const normalizeUserValue = (value) =>
   String(value || "").trim();
 
-const getScheduledAuditJurisdiction = (user) => {
+const getScheduledAuditJurisdiction = async (user) => {
   if (!user) {
     throw new AppError(
       "Authentication required",
@@ -56,9 +60,7 @@ const getScheduledAuditJurisdiction = (user) => {
 
   // Coordinator sees only audits assigned to them.
   if (role === "audit_coordinator") {
-    return {
-      auditCoordinator: name,
-    };
+    return { $or: [{ auditCoordinator: name }, { leadAuditorId: user._id }] };
   }
 
   // Auditor sees audits assigned to them as a team member or Lead Auditor.
@@ -67,17 +69,14 @@ const getScheduledAuditJurisdiction = (user) => {
       $or: [
         { auditors: name },
         { leadAuditor: name },
+        { leadAuditorId: user._id },
       ],
     };
   }
 
-  /*
-   * Prakalpa Managers do not receive Scheduled Audit access.
-   * Their jurisdiction belongs to the Reports workflow.
-   *
-   * Unknown roles are also denied by returning an impossible
-   * MongoDB condition.
-   */
+  if (role === "prakalpa_manager") {
+    return { prakalpa: { $in: await authorizedManagerPrakalpas(user) } };
+  }
   return {
     _id: null,
   };
@@ -89,7 +88,7 @@ export const getScheduledAudits = async (
   user
 ) => {
   const filter = {
-    ...getScheduledAuditJurisdiction(user),
+    ...await getScheduledAuditJurisdiction(user),
   };
 
   /*
@@ -97,8 +96,7 @@ export const getScheduledAudits = async (
    * backend jurisdiction.
    */
   if (query.prakalpa) {
-    filter.prakalpa =
-      String(query.prakalpa).trim();
+    filter.$and = [{ prakalpa: String(query.prakalpa).trim() }];
   }
 
   if (query.location) {
@@ -229,7 +227,7 @@ export const getScheduledAuditById = async (
   user
 ) => {
   const jurisdiction =
-    getScheduledAuditJurisdiction(user);
+    await getScheduledAuditJurisdiction(user);
 
   const audit = await ScheduledAudit.findOne({
     _id: id,
@@ -266,7 +264,8 @@ export const getScheduledAuditById = async (
  */
 const getManagedScheduledAudit = async (
   id,
-  user
+  user,
+  allowLead = false
 ) => {
   if (!user) {
     throw new AppError(
@@ -300,7 +299,10 @@ const getManagedScheduledAudit = async (
       );
     }
 
-    filter.auditCoordinator = name;
+    if (allowLead && user._id) filter.$or = [{ auditCoordinator: name }, { leadAuditorId: user._id }];
+    else filter.auditCoordinator = name;
+  } else if (allowLead && role === "auditor" && user._id) {
+    filter.leadAuditorId = user._id;
   } else {
     throw new AppError(
       "You are not authorized to manage this scheduled audit.",
@@ -326,12 +328,40 @@ const getManagedScheduledAudit = async (
 };
 
 
+const identity = value => String(value || "").trim().toLowerCase();
+const visitAreas = async (audit, startDate, session = null) => {
+  const [year, month] = new Date(startDate).toISOString().slice(0, 7).split("-").map(Number);
+  const scope = await AnnualAuditScope.findById(year - Number(month < 4)).session(session).lean();
+  const location = scope?.status === "published" && scope.entries.find(entry =>
+    ["prakalpa", "location", "sublocation"].every(field => identity(entry[field]) === identity(audit[field]))
+  );
+  // Existing areas stay available on legacy schedules. Additions come from the
+  // published location, or the Prakalpa master when the year has no published scope.
+  const master = scope?.status === "published" ? null
+    : await Prakalpa.findOne({ name: audit.prakalpa, active: { $ne: false } }).select("auditAreas").session(session).lean();
+  return [...new Set([...(audit.auditAreas || []), ...(location?.auditAreas || master?.auditAreas || [])])];
+};
+
+const validateAreas = (areas, allowed) => {
+  if (!Array.isArray(areas) || !areas.length || areas.some(area => typeof area !== "string" || !allowed.includes(area))) {
+    throw new AppError("Select at least one available audit area for this visit.", 400);
+  }
+  return [...new Set(areas)];
+};
+
+export const getScheduledAuditAreaOptions = async (id, user, startDate) => {
+  const audit = await getManagedScheduledAudit(id, user, true);
+  const date = new Date(startDate || audit.startDate);
+  if (Number.isNaN(date.getTime())) throw new AppError("Invalid Start Date.", 400);
+  return visitAreas(audit, date);
+};
+
 export const updateScheduledAudit = async (
   id,
   data,
   user
 ) => {
-  await getManagedScheduledAudit(id, user);
+  await getManagedScheduledAudit(id, user, true);
 
   if (
     Object.prototype.hasOwnProperty.call(
@@ -346,7 +376,16 @@ export const updateScheduledAudit = async (
   }
 
   return withAuditWrite(id, async (audit, session) => {
-  if (user.role === 'audit_coordinator' && audit.auditCoordinator !== user.name) throw new AppError('This audit is outside your assignment.', 403);
+  const isAdmin = ["admin", "super_admin"].includes(user.role);
+  const isCoordinator = user.role === "audit_coordinator" && audit.auditCoordinator === user.name;
+  const isAssignedLead = Boolean(audit.leadAuditorId && user._id && String(audit.leadAuditorId) === String(user._id));
+  if (!isAdmin && !isCoordinator && !isAssignedLead) throw new AppError("This audit is outside your assignment.", 403);
+  if (!isAdmin && !isCoordinator && (
+      (data.auditCoordinator !== undefined && data.auditCoordinator !== audit.auditCoordinator) ||
+      (data.leadAuditor !== undefined && data.leadAuditor !== audit.leadAuditor) ||
+      (data.leadAuditorId !== undefined && String(data.leadAuditorId) !== String(audit.leadAuditorId)) ||
+      (data.auditAreas !== undefined && JSON.stringify(data.auditAreas) !== JSON.stringify(audit.auditAreas))
+  )) throw new AppError("Only the coordinator or an admin can change audit ownership or scope.", 403);
   if (
     audit.workflowMode !== undefined &&
     audit.workflowMode !== "legacy" &&
@@ -424,66 +463,21 @@ export const updateScheduledAudit = async (
     );
   }
 
-  const nextAuditors =
-    data.auditors !== undefined
-      ? data.auditors
-      : audit.auditors;
-
-  if (!Array.isArray(nextAuditors)) {
-    throw new AppError(
-      "Auditors must be an array.",
-      400
-    );
-  }
-
-  /*
-   * Resolve Lead Auditor independently from the ordinary
-   * auditor list.
-   *
-   * leadAuditor is the canonical workflow field.
-   */
-  const nextLeadAuditor = String(
-    data.leadAuditor !== undefined
-      ? data.leadAuditor
-      : audit.leadAuditor || ""
-  ).trim();
-
-  if (!nextLeadAuditor) {
-    throw new AppError(
-      "Lead Auditor is required.",
-      400
-    );
-  }
-
-  /*
-   * Lead Auditor is an independent workflow role.
-   *
-   * Do not require the Lead Auditor to also appear in the
-   * ordinary auditors[] team.
-   *
-   * Validate instead that the selected person is an active
-   * Lead Auditor account.
-   */
-  if (!nextAuditors.includes(nextLeadAuditor)) {
-    throw new AppError(
-      "Lead Auditor must be one of the assigned auditors.",
-      400
-    );
-  }
-
-  const leadAuditorUser =
-    await User.findOne({
-      name: nextLeadAuditor,
-      role: "auditor",
-      active: true,
-    }).select("_id name role active");
-
-  if (!leadAuditorUser) {
-    throw new AppError(
-      "Selected Lead Auditor must be an active Auditor account.",
-      400
-    );
-  }
+  const name = data.leadAuditor ?? audit.leadAuditor;
+  const changedLead = name !== audit.leadAuditor;
+  const lead = await resolveLeadAuditor({ id: data.leadAuditorId || (!changedLead ? audit.leadAuditorId : undefined), name });
+  const nextAreas = data.auditAreas === undefined ? audit.auditAreas
+    : validateAreas(data.auditAreas, await visitAreas(audit, nextStartDate, session));
+  const memberNames = data.auditors ?? audit.auditors ?? [];
+  if (!Array.isArray(memberNames)) throw new AppError("Auditors must be an array.", 400);
+  const relevantAssignments = (audit.teamAssignments || []).filter(row => memberNames.includes(row.name) && row.name !== lead.name);
+  const team = await resolveAuditTeam({
+    auditors: memberNames,
+    lead,
+    auditAreas: nextAreas,
+    teamAssignments: data.teamAssignments ?? (relevantAssignments.length ? relevantAssignments : undefined),
+    externalAuditors: data.externalAuditors ?? audit.externalAuditors,
+  });
 
   /*
    * The Scheduled Audit edit endpoint is the single
@@ -533,15 +527,18 @@ export const updateScheduledAudit = async (
    * auditPlannedDate tracks the current scheduled
    * start date after scheduling.
    */
-  auditPlan.auditPlannedDate =
-    nextStartDate;
+  if (!auditPlan.planningQuarter) auditPlan.auditPlannedDate = nextStartDate;
 
   auditPlan.auditCoordinator =
     nextCoordinator;
 
-  auditPlan.auditors =
-    nextAuditors;
+  auditPlan.auditors = team.auditors;
+  auditPlan.leadAuditorId = lead._id;
+  auditPlan.leadAuditor = lead.name;
 
+  if (data.auditAreas !== undefined) {
+    audit.auditAreas = nextAreas;
+  }
   auditPlan.status = "scheduled";
 
   await auditPlan.save({ session });
@@ -562,8 +559,9 @@ export const updateScheduledAudit = async (
   audit.auditCoordinator =
     nextCoordinator;
 
-  audit.auditors =
-    nextAuditors;
+  audit.auditors = team.auditors;
+  audit.teamAssignments = team.teamAssignments;
+  audit.externalAuditors = team.externalAuditors;
 
   /*
    * Persist the explicit Lead Auditor.
@@ -572,8 +570,8 @@ export const updateScheduledAudit = async (
    * Auditor is removed from the team. The coordinator must
    * explicitly choose the replacement.
    */
-  audit.leadAuditor =
-    nextLeadAuditor;
+  audit.leadAuditor = lead.name;
+  audit.leadAuditorId = lead._id;
 
   await audit.save({ session });
 
@@ -583,13 +581,26 @@ export const updateScheduledAudit = async (
 
 export const completeScheduledAudit = async (
   id,
-  user
+  user,
+  actualAuditAreas
 ) => {
   // Preserve the existing management authorization.
   const audit = await getManagedScheduledAudit(id, user);
 
   if (audit.status === "completed") {
-    return audit;
+    if (actualAuditAreas === undefined) return audit;
+    const confirmed = validateAreas(actualAuditAreas, await visitAreas(audit, audit.startDate));
+    if (audit.actualAuditAreas?.length) {
+      if (confirmed.length === audit.actualAuditAreas.length && confirmed.every(area => audit.actualAuditAreas.includes(area))) return audit;
+      throw new AppError("Actual audit areas are already recorded.", 409);
+    }
+    const updated = await ScheduledAudit.findOneAndUpdate(
+      { _id: audit._id, status: "completed", auditCoordinator: audit.auditCoordinator,
+        "actualAuditAreas.0": { $exists: false } },
+      { $set: { actualAuditAreas: confirmed, actualAreasConfirmedAt: new Date(), actualAreasConfirmedBy: user._id } }, { new: true, runValidators: true }
+    );
+    if (!updated) throw new AppError("The audit changed. Reload it before continuing.", 409);
+    return updated;
   }
 
   assertAuditEndReached(audit);
@@ -610,6 +621,11 @@ export const completeScheduledAudit = async (
       }
       assertAuditEndReached(lockedAudit);
       const outcome = await assertScheduledAuditOutcome(lockedAudit, session);
+      if (actualAuditAreas !== undefined) {
+        lockedAudit.actualAuditAreas = validateAreas(actualAuditAreas, lockedAudit.auditAreas || []);
+        lockedAudit.actualAreasConfirmedAt = new Date();
+        lockedAudit.actualAreasConfirmedBy = user._id;
+      }
       lockedAudit.outcome = outcome;
       if (outcome === 'all_clear' && await ScheduledAudit.exists({ auditPlan: lockedAudit.auditPlan, _id: { $ne: lockedAudit._id } }).session(session)) throw new AppError('Multiple Scheduled Audits reference this plan; administrative review is required before completion.', 409);
 

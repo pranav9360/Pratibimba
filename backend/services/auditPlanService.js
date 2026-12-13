@@ -1,60 +1,17 @@
+import mongoose from "mongoose";
+import { reserveAuditNumber } from "./auditNumberService.js";
+import { resolveLeadAuditor, resolveAuditTeam } from "./auditTeam.js";
+import { auditQuarterRange } from "../../shared/audit-planning-quarter.mjs";
+import { managerAssignments } from "./managerAssignments.js";
 import { withAuditWrite, assertAuditHistoryCanBeRemoved } from './legacyAuditWriteBarrier.js';
 import { resolvePrakalpaManager, managerDirectory } from "./prakalpaIdentity.js";
 import AuditPlan from "../models/AuditPlan.js";
 import User from "../models/User.js";
 import ScheduledAudit from "../models/ScheduledAudit.js";
-import Report from "../models/Report.js";
 import Prakalpa from "../models/Prakalpa.js";
 import Location from "../models/Location.js";
 import AppError from "../utils/AppError.js";
 
-const getNextIqaNumber = async () => {
-  const currentYear = new Date().getFullYear();
-  const pattern = new RegExp(`^IQA-${currentYear}-(\\d{4})$`);
-
-  const [plans, scheduledAudits, reports] = await Promise.all([
-    AuditPlan.find(
-      { iqaNumber: new RegExp(`^IQA-${currentYear}-`) },
-      "iqaNumber"
-    ).lean(),
-
-    ScheduledAudit.find(
-      { iqaNumber: new RegExp(`^IQA-${currentYear}-`) },
-      "iqaNumber"
-    ).lean(),
-
-    Report.find(
-      { iqaNumber: new RegExp(`^IQA-${currentYear}-`) },
-      "iqaNumber"
-    ).lean(),
-  ]);
-
-  let maxNumber = 0;
-
-  const records = [
-    ...plans,
-    ...scheduledAudits,
-    ...reports,
-  ];
-
-  for (const record of records) {
-    if (!record.iqaNumber) continue;
-
-    const match = record.iqaNumber.match(pattern);
-
-    if (!match) continue;
-
-    const number = parseInt(match[1], 10);
-
-    if (number > maxNumber) {
-      maxNumber = number;
-    }
-  }
-
-  const nextNumber = maxNumber + 1;
-
-  return `IQA-${currentYear}-${String(nextNumber).padStart(4, "0")}`;
-};
 
 /*
  * ============================================================
@@ -109,10 +66,10 @@ const getAuditPlanReadJurisdiction = (user) => {
       );
     }
 
-    return {
-      auditCoordinator: name,
-    };
+    return { $or: [{ auditCoordinator: name }, { leadAuditorId: user._id }] };
   }
+
+  if (role === "auditor" && user._id) return { leadAuditorId: user._id };
 
   /*
    * No Audit Plan visibility for operational/report roles.
@@ -207,7 +164,9 @@ const assertPlanningAdministrator = (user) => {
  */
 const getSchedulableAuditPlan = async (
   id,
-  user
+  user,
+  allowLead = false,
+  session
 ) => {
   if (!user) {
     throw new AppError(
@@ -241,7 +200,10 @@ const getSchedulableAuditPlan = async (
       );
     }
 
-    filter.auditCoordinator = name;
+    if (allowLead && user._id) filter.$or = [{ auditCoordinator: name }, { leadAuditorId: user._id }];
+    else filter.auditCoordinator = name;
+  } else if (allowLead && role === "auditor" && user._id) {
+    filter.leadAuditorId = user._id;
   } else {
     throw new AppError(
       "You are not authorized to schedule this Audit Plan.",
@@ -250,7 +212,7 @@ const getSchedulableAuditPlan = async (
   }
 
   const plan =
-    await AuditPlan.findOne(filter);
+    await (session ? AuditPlan.findOne(filter).session(session) : AuditPlan.findOne(filter));
 
   if (!plan) {
     /*
@@ -420,16 +382,39 @@ const resolvePlanningMasterData = async (data) => {
 };
 
 
+function planningPeriod(data, existing) {
+  const hasYear = data.planningYear !== undefined;
+  const hasQuarter = data.planningQuarter !== undefined;
+  if (hasYear || hasQuarter) {
+    const range = auditQuarterRange(data.planningYear, data.planningQuarter);
+    if (!range) throw new AppError("Select a valid assessment year and planning quarter.", 400);
+    return { auditPlannedDate: range.start };
+  }
+  if (existing?.planningQuarter) return { auditPlannedDate: existing.auditPlannedDate };
+  return {};
+}
+
 export const createAuditPlan = async (
   data,
   user
 ) => {
-  assertPlanningAdministrator(user);
+  const planningAsCoordinator = user?.role === "audit_coordinator";
+  if (!planningAsCoordinator) assertPlanningAdministrator(user);
 
-  const masterData =
-    await resolvePlanningMasterData(data);
+  const masterData = await resolvePlanningMasterData(data);
+  if (planningAsCoordinator) {
+    if (user.additionalManager && managerAssignments(user).includes(masterData.prakalpa)) {
+      throw new AppError("Another Audit Coordinator must plan audits for your assigned Prakalpa.", 403);
+    }
+    const allowedAreas = new Set((user.coordinatorAuditAreas ?? []).map(area => area.trim().toLowerCase()));
+    if (!user.name?.trim() || !masterData.auditAreas.length || masterData.auditAreas.some(area => !allowedAreas.has(area.trim().toLowerCase()))) {
+      throw new AppError("You can plan audits only for your assigned audit areas.", 403);
+    }
+  }
 
-  const iqaNumber = await getNextIqaNumber();
+  const period = planningPeriod(data);
+  const lead = data.leadAuditorId ? await resolveLeadAuditor({ id: data.leadAuditorId }) : null;
+  const iqaNumber = await reserveAuditNumber(period.auditPlannedDate || data.auditPlannedDate);
 
   /*
    * Auditor assignment belongs to scheduling.
@@ -451,7 +436,11 @@ export const createAuditPlan = async (
 
   const auditPlan = await AuditPlan.create({
     ...planningData,
+    ...period,
+    leadAuditorId: lead?._id,
+    leadAuditor: lead?.name,
     ...masterData,
+    ...(planningAsCoordinator ? { auditCoordinator: user.name.trim() } : {}),
     auditors: [],
     status: "pending",
     iqaNumber,
@@ -465,9 +454,10 @@ export const updateAuditPlan = async (
   data,
   user
 ) => {
-  assertPlanningAdministrator(user);
+  const planningAsCoordinator = user?.role === "audit_coordinator";
+  if (!planningAsCoordinator) assertPlanningAdministrator(user);
 
-  const plan = await AuditPlan.findById(id);
+  const plan = planningAsCoordinator ? await AuditPlan.findOne({ _id: id, auditCoordinator: user.name }) : await AuditPlan.findById(id);
 
   if (!plan) {
     throw new AppError("Audit Plan not found", 404);
@@ -549,9 +539,26 @@ export const updateAuditPlan = async (
     ...planningData
   } = data;
 
+  if (planningAsCoordinator) {
+    const allowedAreas = new Set((user.coordinatorAuditAreas || []).map(area => area.trim().toLowerCase()));
+    if (!user.name?.trim() || (user.additionalManager && managerAssignments(user).includes(masterData.prakalpa)) ||
+        masterData.auditAreas.some(area => !allowedAreas.has(area.trim().toLowerCase()))) {
+      throw new AppError("You can edit plans only within your assigned audit areas.", 403);
+    }
+    delete planningData.auditCoordinator;
+  }
+  if (data.leadAuditorId !== undefined) {
+    const lead = data.leadAuditorId ? await resolveLeadAuditor({ id: data.leadAuditorId }) : null;
+    plan.leadAuditorId = lead?._id;
+    plan.leadAuditor = lead?.name;
+  }
+  delete planningData.leadAuditorId;
+  delete planningData.leadAuditor;
+
   Object.assign(
     plan,
     planningData,
+    planningPeriod(data, plan),
     masterData
   );
 
@@ -603,11 +610,13 @@ export const scheduleAuditPlan = async (
   id,
   scheduleData,
   user
-) => {
+) => mongoose.connection.transaction(async session => {
   const plan =
     await getSchedulableAuditPlan(
       id,
-      user
+      user,
+      true,
+      session
     );
 
   if (plan.status === "completed") {
@@ -624,75 +633,20 @@ export const scheduleAuditPlan = async (
     );
   }
 
-  /*
-   * Coordinator ownership is planning data.
-   *
-   * The coordinator was assigned by Admin/Super Admin when the
-   * Audit Plan was created/edited.
-   *
-   * Scheduling MUST NOT transfer plan ownership based on
-   * client-supplied auditCoordinator data.
-   */
-  /*
-   * Auditors are assigned during scheduling.
-   */
-  if (
-    !Array.isArray(scheduleData.auditors) ||
-    scheduleData.auditors.length === 0
-  ) {
-    throw new AppError(
-      "Please select at least one auditor before scheduling.",
-      400
-    );
+  if (plan.leadAuditorId && scheduleData.leadAuditorId &&
+      String(plan.leadAuditorId) !== String(scheduleData.leadAuditorId)) {
+    throw new AppError("Change the Lead Auditor in Audit Plan before scheduling.", 409);
   }
-
-  plan.auditors = scheduleData.auditors;
-
-  /*
-   * Lead Auditor is an explicit workflow assignment.
-   *
-   * leadAuditor is the canonical workflow field.
-   *
-   * Never automatically promote auditors[0].
-   */
-  const requestedLeadAuditor = String(
-    scheduleData.leadAuditor ||
-    ""
-  ).trim();
-
-  if (!requestedLeadAuditor) {
-    throw new AppError(
-      "Please select a Lead Auditor before scheduling.",
-      400
-    );
-  }
-
-  if (!plan.auditors.includes(requestedLeadAuditor)) {
-    throw new AppError(
-      "Lead Auditor must be one of the assigned auditors.",
-      400
-    );
-  }
-
-  const leadAuditorUser = await User.findOne({
-    name: requestedLeadAuditor,
-    role: "auditor",
-    active: true,
-  }).select("_id name role active");
-
-  if (!leadAuditorUser) {
-    throw new AppError(
-      "Selected Lead Auditor must be an active Auditor account.",
-      400
-    );
-  }
-
-
+  const lead = await resolveLeadAuditor({ id: plan.leadAuditorId || scheduleData.leadAuditorId, name: scheduleData.leadAuditor });
+  const team = await resolveAuditTeam({ ...scheduleData, lead, auditAreas: plan.auditAreas });
 
   /*
    * The scheduled start date becomes the current
    * operational audit date on the master AuditPlan.
    */
+  if (plan.planningQuarter && (!scheduleData.startDate || !scheduleData.endDate)) {
+    throw new AppError("Enter the audit start and end dates when scheduling.", 400);
+  }
   const requestedStartDate =
     scheduleData.startDate ||
     scheduleData.auditPlannedDate ||
@@ -729,16 +683,14 @@ export const scheduleAuditPlan = async (
     );
   }
 
-  if (await ScheduledAudit.findOne({ auditPlan: plan._id })) throw new AppError('A Scheduled Audit already exists; its history cannot be replaced.', 409);
-  plan.auditPlannedDate = startDate;
+  if (await ScheduledAudit.exists({ auditPlan: plan._id }).session(session)) throw new AppError('A Scheduled Audit already exists; its history cannot be replaced.', 409);
+  if (!plan.planningQuarter) plan.auditPlannedDate = startDate;
   plan.status = "scheduled";
+  plan.auditors = team.auditors;
+  plan.leadAuditorId = lead._id;
+  plan.leadAuditor = lead.name;
 
-  await plan.save();
-
-  let scheduledAudit =
-    await ScheduledAudit.findOne({
-      auditPlan: plan._id,
-    });
+  await plan.save({ session });
 
   const scheduledAuditData = {
     auditPlan: plan._id,
@@ -750,8 +702,9 @@ export const scheduleAuditPlan = async (
     prakalphaPramukh: plan.prakalphaPramukh,
     auditAreas: plan.auditAreas,
     purpose: plan.purpose || "",
-    auditors: plan.auditors,
-    leadAuditor: requestedLeadAuditor,
+    ...team,
+    leadAuditorId: lead._id,
+    leadAuditor: lead.name,
     workflowMode: "legacy",
     startDate,
     endDate,
@@ -759,14 +712,9 @@ export const scheduleAuditPlan = async (
     mailSent: false,
   };
 
-  if (scheduledAudit) {
-    throw new AppError('A Scheduled Audit already exists. Edit it from Scheduled Audits; its history cannot be replaced.', 409);
-  }
-  scheduledAudit = new ScheduledAudit(scheduledAuditData);
-  await scheduledAudit.save();
-
-  return await AuditPlan.findById(plan._id);
-};
+  await new ScheduledAudit(scheduledAuditData).save({ session });
+  return plan;
+});
 
 /*
  * Move scheduled → pending/planned.

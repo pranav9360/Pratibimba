@@ -47,7 +47,19 @@ const authenticate = asyncHandler(async (req, res, next) => {
     throw new AppError("Your password has changed. Please sign in again.", 401);
   }
 
-  req.user = user;
+  if (decoded.actingRole === "prakalpa_manager") {
+    if (user.role !== "audit_coordinator" || user.additionalManager !== true) {
+      throw new AppError("This role assignment is no longer available. Sign in again.", 403);
+    }
+    req.user = { ...user.toObject(), role: "prakalpa_manager" };
+  } else if (decoded.actingRole === "audit_coordinator") {
+    if (user.role !== "admin" || user.additionalCoordinator !== true) {
+      throw new AppError("This role assignment is no longer available. Sign in again.", 403);
+    }
+    req.user = { ...user.toObject(), role: "audit_coordinator" };
+  } else {
+    req.user = user;
+  }
   req.authClaims = decoded;
 
   next();

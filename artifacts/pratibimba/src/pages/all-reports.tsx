@@ -357,7 +357,7 @@ export default function AllReportsPage() {
 
     const confirmed =
       window.confirm(
-        `Verify the corrective action and close ${detailTarget.iqrNumber}?`
+        `Verify the corrective action for ${detailTarget.iqrNumber}?`
       );
 
     if (!confirmed) {
@@ -381,13 +381,13 @@ export default function AllReportsPage() {
       setVerificationRemarks("");
 
       alert(
-        "Corrective action verified and IQR closed successfully."
+        "Corrective action verified. The Pramukh can now close the report."
       );
     } catch (err) {
       logRequestError("Unable to verify corrective action:", err);
 
       alert(
-        "Unable to verify corrective action and close the IQR."
+        "Unable to verify corrective action."
       );
     } finally {
       setProcessingVerification(false);
@@ -479,15 +479,30 @@ export default function AllReportsPage() {
     setFilterStatus("All");
   };
 
-  const ncCount = useMemo(
-    () => filtered.filter((r) => r.severity === "non_conformance").length,
-    [filtered]
-  );
+  const { ncCount, ofiCount, closedNcCount, openNcCount, closedOfiCount, openOfiCount } = useMemo(() => {
+    const nc = filtered.filter(report => report.severity === "non_conformance");
+    const ofi = filtered.filter(report => report.severity === "open_for_improvement");
+    const isClosed = (report: Report) => report.status?.toLowerCase() === "closed";
+    const isOpen = (report: Report) => (report.status ?? "open").toLowerCase() === "open";
+    return {
+      ncCount: nc.length,
+      ofiCount: ofi.length,
+      closedNcCount: nc.filter(isClosed).length,
+      openNcCount: nc.filter(isOpen).length,
+      closedOfiCount: ofi.filter(isClosed).length,
+      openOfiCount: ofi.filter(isOpen).length,
+    };
+  }, [filtered]);
 
-  const ofiCount = useMemo(
-    () => filtered.filter((r) => r.severity === "open_for_improvement").length,
-    [filtered]
-  );
+  const reportCards = [
+    { label: "Total Reports", count: filtered.length, color: "text-primary" },
+    { label: "NC Reports", count: ncCount, color: "text-error" },
+    { label: "OFI Reports", count: ofiCount, color: "text-primary" },
+    { label: "Closed NC Reports", count: closedNcCount, color: "text-emerald-800" },
+    { label: "Open NC Reports", count: openNcCount, color: "text-error" },
+    { label: "Closed OFI Reports", count: closedOfiCount, color: "text-emerald-800" },
+    { label: "Open OFI Reports", count: openOfiCount, color: "text-amber-800" },
+  ];
 
   // Step 8: Count red-flagged open reports (>30 days open)
   const redFlaggedCount = useMemo(() => {
@@ -536,76 +551,14 @@ export default function AllReportsPage() {
         </div>
       </div>
 
-      {canViewAllClear && (
-        <section className="rounded-xl border border-outline-variant/30 bg-white p-4 sm:p-6 space-y-3">
-          <h3 className="text-lg font-semibold">Completed All Clear Audits</h3>
-          <p className="text-sm text-on-surface-variant">
-            Approved satisfactory audit summaries.
-            These are not finding-based IQRs.
-          </p>
-          {allClearError && <p role="alert" className="text-red-700">{allClearError}</p>}
-          {completedAllClear.length === 0 && (
-            <p className="text-sm text-on-surface-variant">
-              No completed All Clear audits available for your account.
-            </p>
-          )}
-          {completedAllClear.map(audit => (
-            <div key={audit._id}
-              className="flex flex-wrap items-center justify-between gap-3 border-t py-3">
-              <div>
-                <p className="font-medium">{audit.iqaNumber} — {audit.prakalpa}</p>
-                <p className="text-sm text-on-surface-variant">
-                  {audit.location} · No Findings — Audit Satisfactory
-                </p>
-              </div>
-              <button type="button"
-                className="rounded-lg border px-3 py-2 text-sm font-medium"
-                onClick={() => void downloadAllClear(audit._id)}>
-                Download All Clear PDF
-              </button>
-            </div>
-          ))}
-        </section>
-      )}
-
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 min-[400px]:grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white border border-outline-variant/20 rounded-xl p-4 shadow-soft">
-          <p className="text-on-surface-variant text-sm font-label-md">
-            Total Reports
-          </p>
-          <p className="text-3xl font-bold text-primary mt-2 font-data-mono">
-            {filtered.length}
-          </p>
-        </div>
-
-        <div className="bg-white border border-outline-variant/20 rounded-xl p-4 shadow-soft">
-          <p className="text-on-surface-variant text-sm font-label-md">
-            Open Reports
-          </p>
-          <p className="text-3xl font-bold text-error mt-2 font-data-mono">
-            {filtered.filter((r) => (r.status ?? "open") === "open").length}
-          </p>
-        </div>
-
-        <div className="bg-white border border-outline-variant/20 rounded-xl p-4 shadow-soft">
-          <p className="text-on-surface-variant text-sm font-label-md">
-            Closed Reports
-          </p>
-          <p className="text-3xl font-bold text-secondary mt-2 font-data-mono">
-            {filtered.filter((r) => (r.status ?? "").toLowerCase() === "closed").length}
-          </p>
-        </div>
-
-        {ncCount > 0 && (<div className="bg-white border border-outline-variant/20 rounded-xl p-4 shadow-soft">
-          <p className="text-on-surface-variant text-sm font-label-md">
-            NC Reports
-          </p>
-          <p className="text-3xl font-bold text-error mt-2 font-data-mono">
-            {ncCount}
-          </p>
-        </div>)}
-      </div>
+      <dl className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2 sm:gap-4 md:grid-cols-4 xl:grid-cols-7">
+        {reportCards.map(({ label, count, color }) => (
+          <div key={label} className="rounded-xl border border-outline-variant/20 bg-white p-4 shadow-soft">
+            <dt className="font-label-md text-sm text-on-surface-variant">{label}</dt>
+            <dd className={`mt-2 font-data-mono text-3xl font-bold tabular-nums ${color}`}>{count}</dd>
+          </div>
+        ))}
+      </dl>
 
       {/* Warning Banner */}
       {redFlaggedCount > 0 && (
@@ -908,6 +861,34 @@ export default function AllReportsPage() {
         </div>
       )}
 
+      {canViewAllClear && (completedAllClear.length > 0 || allClearError) && (
+        <details className="rounded-xl border border-outline-variant/30 bg-white p-4 sm:p-6">
+          <summary className="cursor-pointer font-semibold">
+            Completed Audits with No Findings ({completedAllClear.length})
+          </summary>
+          <p className="mt-3 text-sm text-on-surface-variant">
+            Download approved All Clear summaries for audits completed with zero NCs and OFIs.
+          </p>
+          {allClearError && <p role="alert" className="text-red-700">{allClearError}</p>}
+          {completedAllClear.map(audit => (
+            <div key={audit._id}
+              className="flex flex-wrap items-center justify-between gap-3 border-t py-3">
+              <div>
+                <p className="font-medium">{audit.iqaNumber} — {audit.prakalpa}</p>
+                <p className="text-sm text-on-surface-variant">
+                  {audit.location} · No Findings — Audit Satisfactory
+                </p>
+              </div>
+              <button type="button"
+                className="rounded-lg border px-3 py-2 text-sm font-medium"
+                onClick={() => void downloadAllClear(audit._id)}>
+                Download All Clear PDF
+              </button>
+            </div>
+          ))}
+        </details>
+      )}
+
       {/* Rich Enterprise Report Detail Modal */}
       {detailTarget && (() => {
         // Step 8: Modal Days Open Scope
@@ -1076,7 +1057,7 @@ export default function AllReportsPage() {
                     >
                       {detailTarget.severity === "non_conformance"
                         ? "🚩 Non-Conformance"
-                        : "Open For Improvement"}
+                        : "Opportunity for Improvement"}
                     </span>
                   </div>
 
@@ -1189,7 +1170,7 @@ export default function AllReportsPage() {
                   {isCoordinator && ["sent_to_prakalpa", "returned_to_prakalpa"].includes(detailTarget.workflowStatus || "") && (
                     <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800" title="Awaiting Actions Taken from Prakalpa Manager">
                       <span className="material-symbols-outlined align-middle mr-2">pending_actions</span>
-                      Verify & Close unavailable — awaiting Actions Taken from Prakalpa Manager for this IQR.
+                      Verify unavailable — awaiting Actions Taken from Prakalpa Manager for this IQR.
                     </div>
                   )}
                   {/* Coordinator Corrective-Action Verification */}
@@ -1254,7 +1235,7 @@ export default function AllReportsPage() {
                         >
                           {processingVerification
                             ? "Processing..."
-                            : "Verify & Close IQR"}
+                            : "Verify Corrective Action"}
                         </button>
                       </div>
                     </div>
@@ -1336,7 +1317,7 @@ export default function AllReportsPage() {
                   className="w-full border border-outline-variant/40 rounded-xl p-3 font-body-md text-sm outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary bg-white"
                 >
                   <option value="non_conformance">Non-Conformance</option>
-                  <option value="open_for_improvement">Open For Improvement</option>
+                  <option value="open_for_improvement">Opportunity for Improvement</option>
                 </select>
               </div>
 

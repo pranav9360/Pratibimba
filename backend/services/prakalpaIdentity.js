@@ -1,7 +1,8 @@
+import { managerRoleFilter } from "./managerAssignments.js";
 import User from "../models/User.js";
 import { managerAssignments } from "./managerAssignments.js";
 
-export const managerDirectory = () => User.find({ role: "prakalpa_manager", active: true })
+export const managerDirectory = () => User.find({ ...managerRoleFilter, active: true })
   .select("_id name email role active prakalpa assignedPrakalpas").lean();
 
 // Runtime projection only: historical contact fields remain untouched in MongoDB.

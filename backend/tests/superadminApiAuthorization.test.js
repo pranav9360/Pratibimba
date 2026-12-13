@@ -103,7 +103,10 @@ before(async () => {
   User.find = (filter = {}) => {
     let projection;
     const selected = () => Object.values(users).filter(user =>
-      (!filter.active || user.active === true) && (typeof filter.role === "string" ? filter.role === user.role : !filter.role?.$in || filter.role.$in.includes(user.role))
+      (!filter.active || user.active === true) &&
+      (!filter.$or || filter.$or.some(branch => Object.entries(branch).every(([key, value]) =>
+        value?.$in ? value.$in.includes(user[key]) : user[key] === value
+      ))) && (typeof filter.role === "string" ? filter.role === user.role : !filter.role?.$in || filter.role.$in.includes(user.role))
     ).map(user => projection === "_id name role" ? { _id: user._id, name: user.name, role: user.role } : user);
     return { session() { return this; }, select(fields) { projection = fields; return this; }, sort() { return this; },
       lean: async () => selected(), then(resolve, reject) { return Promise.resolve(selected()).then(resolve, reject); } };
@@ -366,6 +369,16 @@ test("audit-person directory preserves Admin selectors and exposes only eligible
       for (const person of data) assert.deepEqual(Object.keys(person).sort(), ["_id", "name", "role"]);
       assert.equal(data.find(person => person.role === "audit_coordinator").name, "Coordinator");
       assert.equal(data.find(person => person.role === "auditor").name, "Auditor");
+    }
+    users.admin.additionalCoordinator = true;
+    try {
+      const response = await request("superadmin", "/users/audit-directory");
+      assert.equal(response.status, 200);
+      const { data } = await response.json();
+      assert.equal(data.find(person => person._id === "admin")?.role, "audit_coordinator");
+      assert.equal(users.admin.role, "admin");
+    } finally {
+      delete users.admin.additionalCoordinator;
     }
     for (const actor of ["auditor", "manager"]) {
       assert.equal((await request(actor, "/users/audit-directory")).status, 403);
