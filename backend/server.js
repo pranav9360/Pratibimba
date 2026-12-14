@@ -1,3 +1,6 @@
+import auditAvailabilityRoutes from "./routes/auditAvailabilityRoutes.js";
+import auditNotificationRoutes from "./routes/auditNotificationRoutes.js";
+import { startAuditNotificationWorker } from "./services/auditNotificationWorker.js";
 import express from "express";
 import dotenv from "dotenv";
 import cors from "cors";
@@ -90,6 +93,7 @@ app.use(
 
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    exposedHeaders: ["X-Pratibimba-Notification"],
     allowedHeaders: ["Content-Type", "Authorization"],
   })
 );
@@ -136,6 +140,8 @@ app.use("/api/v1/reports", reportRoutes);
 app.use("/api/v1/audit-findings", auditFindingRoutes);
 app.use("/api/v1/activity-logs", activityLogRoutes);
 app.use("/api/v1/zero-findings", zeroFindingRoutes);
+app.use("/api/v1/audit-notifications", auditNotificationRoutes);
+app.use("/api/v1/audit-availability", auditAvailabilityRoutes);
 
 // ======================
 // Error Handling
@@ -154,5 +160,6 @@ app.use(errorHandler);
 const PORT = process.env.PORT || 5000;
 
 app.listen(PORT, () => {
+  startAuditNotificationWorker();
   console.log(`🚀 Server running on port ${PORT}`);
 });

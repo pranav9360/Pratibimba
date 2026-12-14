@@ -41,6 +41,12 @@ const navItems: NavItem[] = [
     roles: ["admin", "audit_coordinator", "auditor"],
   },
   {
+    label: "Audit Availability",
+    href: "/audit-availability",
+    icon: "event_available",
+    roles: ["audit_coordinator", "auditor", "prakalpa_manager", "admin", "super_admin"],
+  },
+  {
     label: "Audit Calendar",
     href: "/audit-calendar",
     icon: "calendar_month",
@@ -124,6 +130,12 @@ const navItems: NavItem[] = [
     href: "/user-management",
     icon: "manage_accounts",
     roles: ["super_admin", "admin"],
+  },
+  {
+    label: "Notification Rules",
+    href: "/audit-notifications",
+    icon: "notifications",
+    roles: ["super_admin"],
   },
   {
     label: "Roles & Permissions",

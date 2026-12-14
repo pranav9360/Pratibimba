@@ -1,9 +1,13 @@
+import mongoose from "mongoose";
+import { assignedAuditeeReportFilters, loadCorrectivePermissions } from "./correctiveActionAccess.js";
+import { getNotificationSettings } from "./auditNotificationQueue.js";
+import { defaults, setReportDeadline } from "./auditNotificationPolicy.js";
 import { buildReportDocument } from "./reportPdfTemplate.js";
 import { withAuditWrite } from './legacyAuditWriteBarrier.js';
 import { assertAuditEndReached, assertScheduledAuditOutcome } from './scheduledAuditOutcome.js';
 import { activeActionProofFiles } from "../../shared/evidence-status.mjs";
 import PDFDocument from "pdfkit";
-import { authorizedManagerPrakalpas, managerAssignments } from "./managerAssignments.js";
+import { authorizedManagerPrakalpas } from "./managerAssignments.js";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import Report from "../models/Report.js";
@@ -338,17 +342,21 @@ const getScheduledAuditIdsForUser = async (
 
   switch (role) {
     case "audit_coordinator":
-      auditFilter = {
-        auditCoordinator: userName,
-      };
+      auditFilter = mongoose.isObjectIdOrHexString(currentUser._id) ? { $or: [
+        { auditCoordinator: userName },
+        { leadAuditorId: currentUser._id },
+        { leadAuditorId: null, leadAuditor: userName },
+      ] } : { auditCoordinator: userName };
       break;
 
 
 
     case "auditor":
-      auditFilter = {
-        auditors: userName,
-      };
+      auditFilter = { $or: [
+        { auditors: userName },
+        { leadAuditorId: currentUser._id },
+        { leadAuditorId: null, leadAuditor: userName },
+      ].filter(clause => clause.leadAuditorId !== undefined || !Object.hasOwn(clause, "leadAuditorId")) };
       break;
 
 
@@ -405,11 +413,9 @@ export const buildReportJurisdiction = async (
    * An empty $in array intentionally returns zero reports.
    * Never fall back to Report.find() here.
    */
-  return {
-    scheduledAudit: {
-      $in: auditIds,
-    },
-  };
+  const base = { scheduledAudit: { $in: auditIds } };
+  const assigned = await assignedAuditeeReportFilters(currentUser);
+  return assigned.length ? { $or: [base, ...assigned] } : base;
 };
 
 
@@ -1014,6 +1020,10 @@ export const sendReportToPrakalpa = async (
   report.sentToPrakalpaAt =
     now;
 
+  const settings = await getNotificationSettings().catch(() => defaults);
+  setReportDeadline(report, now, settings);
+  report.$where = { workflowStatus: "coordinator_generated" };
+
   appendReportWorkflowHistory(
     report,
     {
@@ -1044,66 +1054,32 @@ export const sendReportToPrakalpa = async (
  * Jurisdiction is derived from ScheduledAudit + authenticated
  * user's configured Prakalpa.
  */
-const getPrakalpaActionReport = async (
-  id,
-  currentUser
-) => {
-  if (!currentUser) {
-    throw new AppError(
-      "Authentication required.",
-      401
-    );
+const getCorrectiveActionReport = async (id, currentUser, action) => {
+  if (!currentUser) throw new AppError("Authentication required.", 401);
+  const report = await Report.findById(id);
+  if (!report) throw new AppError("Report not found", 404);
+  const audit = await ScheduledAudit.findById(report.scheduledAudit);
+  if (!audit) throw new AppError("The Scheduled Audit linked to this report was not found.", 409);
+
+  const permissions = await loadCorrectivePermissions(report, audit, currentUser);
+  if (action === "submit" && !(permissions.manager || permissions.auditee)) {
+    throw new AppError("Report not found", 404);
   }
-
-  if (
-    normalizeIdentity(
-      currentUser.role
-    ) !== "prakalpa_manager"
-  ) {
-    throw new AppError(
-      "Only a Prakalpa Manager can submit corrective action.",
-      403
-    );
+  if (action === "verify" && !permissions.lead) {
+    throw new AppError("Only the assigned Lead Auditor can verify or return corrective action.", 403);
   }
-
-  const report =
-    await Report.findById(id);
-
-  if (!report) {
-    throw new AppError(
-      "Report not found",
-      404
-    );
+  if (action === "close" && !permissions.coordinator) {
+    throw new AppError("Only the assigned Audit Coordinator can close a verified finding.", 403);
   }
-
-  const audit =
-    await ScheduledAudit.findById(
-      report.scheduledAudit
-    );
-
-  if (!audit) {
-    throw new AppError(
-      "The Scheduled Audit linked to this report was not found.",
-      409
-    );
+  if (!permissions[action]) {
+    const messages = {
+      submit: "Corrective action is available only for open findings awaiting Prakalpa action.",
+      verify: "Only an open submitted action can be reviewed.",
+      close: "The assigned Lead Auditor must verify the corrective action before closure.",
+    };
+    throw new AppError(messages[action], 409);
   }
-
-  const prakalpas = await authorizedManagerPrakalpas(currentUser);
-  const auditPrakalpa = normalizeIdentity(audit.prakalpa);
-  if (!auditPrakalpa || !prakalpas.includes(auditPrakalpa)) {
-    /*
-     * Use 404 so cross-Prakalpa report existence is not exposed.
-     */
-    throw new AppError(
-      "Report not found",
-      404
-    );
-  }
-
-  return {
-    report,
-    audit,
-  };
+  return report;
 };
 
 
@@ -1116,27 +1092,7 @@ export const submitPrakalpaCorrectiveAction = async (
   data = {},
   currentUser
 ) => {
-  const {
-    report,
-  } = await getPrakalpaActionReport(
-    id,
-    currentUser
-  );
-
-  /*
-   * A returned action may also be corrected and resubmitted.
-   */
-  if (
-    report.workflowStatus !==
-      "sent_to_prakalpa" &&
-    report.workflowStatus !==
-      "returned_to_prakalpa"
-  ) {
-    throw new AppError(
-      "Corrective action can only be submitted for an IQR awaiting Prakalpa action.",
-      409
-    );
-  }
+  const report = await getCorrectiveActionReport(id, currentUser, "submit");
 
   const actionTaken =
     normalizeIdentity(
@@ -1188,6 +1144,8 @@ export const submitPrakalpaCorrectiveAction = async (
   const now =
     new Date();
 
+  report.$where = { workflowStatus: fromStatus, status: { $ne: "closed" } };
+  report.correctiveActionVerifiedByLead = false;
   report.workflowStatus =
     "action_submitted";
 
@@ -1307,87 +1265,13 @@ export const updateReport = async (
 // Coordinator corrective-action verification
 // ============================================================
 
-const getCoordinatorVerificationReport = async (
-  id,
-  currentUser
-) => {
-  const {
-    report,
-    audit,
-  } = await getManageableReport(
-    id,
-    currentUser
-  );
-
-  const role =
-    normalizeIdentity(
-      currentUser?.role
-    );
-
-  const userName =
-    normalizeIdentity(
-      currentUser?.name
-    );
-
-  const assignedCoordinator =
-    normalizeIdentity(
-      audit?.auditCoordinator
-    );
-
-  /*
-   * Workflow authority comes from ScheduledAudit.
-   *
-   * Administrative/global report visibility must NOT grant
-   * authority to verify or return corrective actions.
-   */
-  if (
-    role !== "audit_coordinator" ||
-    !userName ||
-    !assignedCoordinator ||
-    userName !== assignedCoordinator
-  ) {
-    throw new AppError(
-      "Only the assigned Audit Coordinator can verify this corrective action.",
-      403
-    );
-  }
-
-  if (currentUser.additionalManager && managerAssignments(currentUser).includes(normalizeIdentity(audit.prakalpa))) {
-    throw new AppError("Another coordinator must verify corrective action for your assigned Prakalpa.", 403);
-  }
-
-  return {
-    report,
-    audit,
-  };
-};
-
-
-// ------------------------------------------------------------
-// Return corrective action to Prakalpa
-// ------------------------------------------------------------
-
 export const returnReportToPrakalpa = async (
   id,
   data,
   currentUser
 ) => {
-  const {
-    report,
-  } = await getCoordinatorVerificationReport(
-    id,
-    currentUser
-  );
-
-  if (
-    report.workflowStatus !==
-    "action_submitted"
-  ) {
-    throw new AppError(
-      "Only a submitted corrective action can be returned to the Prakalpa.",
-      409
-    );
-  }
+  const report = await getCorrectiveActionReport(id, currentUser, "verify");
+  const reviewStage = report.workflowStatus;
 
   const remarks =
     normalizeIdentity(
@@ -1411,7 +1295,7 @@ export const returnReportToPrakalpa = async (
   report.coordinatorVerificationRemarks =
     remarks;
 
-  report.$where = { workflowStatus: "action_submitted", status: "open" };
+  report.$where = { workflowStatus: reviewStage, status: "open", correctiveActionVerifiedByLead: { $ne: true } };
   report.workflowStatus =
     "returned_to_prakalpa";
   // A returned IQR must be reshared; other IQRs in the audit retain their own status.
@@ -1456,22 +1340,8 @@ export const verifyAndCloseReport = async (
   data,
   currentUser
 ) => {
-  const {
-    report,
-  } = await getCoordinatorVerificationReport(
-    id,
-    currentUser
-  );
-
-  if (
-    report.workflowStatus !==
-    "action_submitted"
-  ) {
-    throw new AppError(
-      "Only a submitted corrective action can be verified.",
-      409
-    );
-  }
+  const report = await getCorrectiveActionReport(id, currentUser, "verify");
+  const reviewStage = report.workflowStatus;
 
   const remarks =
     normalizeIdentity(
@@ -1499,11 +1369,12 @@ export const verifyAndCloseReport = async (
   report.verifiedAt =
     now;
 
-  report.$where = { workflowStatus: "action_submitted", status: "open" };
+  report.$where = { workflowStatus: reviewStage, status: "open", correctiveActionVerifiedByLead: { $ne: true } };
+  report.correctiveActionVerifiedByLead = true;
   report.workflowStatus = "action_verified";
   appendReportWorkflowHistory(report, {
     action: "action_verified",
-    fromStatus: "action_submitted",
+    fromStatus: reviewStage,
     toStatus: "action_verified",
     currentUser,
     remarks,
@@ -1514,13 +1385,10 @@ export const verifyAndCloseReport = async (
 };
 
 export const closeVerifiedReport = async (id, currentUser) => {
-  const { report } = await getPrakalpaActionReport(id, currentUser);
-  if (report.status !== "open" || report.workflowStatus !== "action_verified" || !report.verifiedAt) {
-    throw new AppError("The Audit Coordinator must verify the corrective action before closure.", 409);
-  }
+  const report = await getCorrectiveActionReport(id, currentUser, "close");
 
   const now = new Date();
-  report.$where = { workflowStatus: "action_verified", status: "open" };
+  report.$where = { workflowStatus: "action_verified", status: "open", correctiveActionVerifiedByLead: true };
   report.workflowStatus = "verified_closed";
   report.status = "closed";
   report.closedBy = normalizeIdentity(currentUser.name) || normalizeIdentity(currentUser.email);

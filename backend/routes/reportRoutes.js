@@ -23,8 +23,8 @@ import { actionEvidenceUpload, uploadReportActionEvidence, downloadReportActionE
 
 const router = express.Router();
 router.get("/iqa/:iqaNumber/summary-pdf", authenticate, downloadIqaSummaryPDF);
-router.post("/:id/action-evidence", authenticate, authorize("prakalpa_manager"), actionEvidenceUpload.single("file"), uploadReportActionEvidence);
-router.delete("/:id/action-evidence/:fileId", authenticate, authorize("prakalpa_manager"), withdrawReportActionEvidence);
+router.post("/:id/action-evidence", authenticate, actionEvidenceUpload.single("file"), uploadReportActionEvidence);
+router.delete("/:id/action-evidence/:fileId", authenticate, withdrawReportActionEvidence);
 router.get("/:id/action-evidence/:fileId", authenticate, downloadReportActionEvidence);
 
 router.get(
@@ -81,7 +81,6 @@ router.patch(
 router.patch(
   "/:id/submit-action",
   authenticate,
-  authorize("prakalpa_manager"),
   submitPrakalpaCorrectiveAction
 );
 
@@ -93,19 +92,17 @@ router.patch(
 router.patch(
   "/:id/return-to-prakalpa",
   authenticate,
-  authorize("audit_coordinator"),
   returnReportToPrakalpa
 );
 
 router.patch(
   "/:id/verify-close",
   authenticate,
-  authorize("audit_coordinator"),
   verifyAndCloseReport
 );
 
 
-router.patch("/:id/close-verified", authenticate, authorize("prakalpa_manager"), closeVerifiedReport);
+router.patch("/:id/close-verified", authenticate, closeVerifiedReport);
 
 router.patch(
   "/:id",

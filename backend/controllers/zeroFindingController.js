@@ -1,3 +1,6 @@
+import { notificationFeedback } from "../services/auditNotificationQueue.js";
+import { allClear } from "../services/auditNotifications.js";
+import { buildAllClearPdf } from "../services/zeroFindingPdf.js";
 import { verifyEmptyAudit } from '../services/zeroFindingWorkflowService.js';
 import AppError from '../utils/AppError.js';
 import mongoose from 'mongoose';
@@ -42,10 +45,12 @@ export async function getZeroFindingStatus(req, res, next) {
 import { submitZeroFinding, decideZeroFinding } from '../services/zeroFindingWorkflowService.js';
 export async function submitZeroFindingDeclaration(req, res, next) {
   try { const data = await submitZeroFinding(req.params.scheduledAuditId, req.user, req.body);
+    await notificationFeedback(res, settings => allClear(req.params.scheduledAuditId, data, settings));
     res.status(201).json({ success: true, data }); } catch (err) { next(err); }
 }
 export async function decideZeroFindingDeclaration(req, res, next) {
   try { const data = await decideZeroFinding(req.params.scheduledAuditId, req.user, req.body);
+    await notificationFeedback(res, settings => allClear(req.params.scheduledAuditId, data, settings));
     res.status(200).json({ success: true, data }); } catch (err) { next(err); }
 }
 
@@ -64,27 +69,10 @@ export async function downloadZeroFindingSummary(req, res, next) {
     if (audit.status !== 'completed') return res.status(409).json({ success: false, message: 'Audit is not completed' });
     const declaration = await ZeroFindingDeclaration.findOne({ scheduledAudit: audit._id, status: 'approved' }).lean();
     if (!declaration) return res.status(409).json({ success: false, message: 'No approved All Clear declaration' });
-    const PDFDocument = (await import('pdfkit')).default;
-    const doc = new PDFDocument({ margin: 54 });
+    const doc = buildAllClearPdf(audit, declaration);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="all-clear-${String(audit._id)}.pdf"`);
     doc.pipe(res);
-    doc.fontSize(18).text('Internal Quality Audit - No Negative Findings', { align: 'center' });
-    doc.moveDown().fontSize(11);
-    for (const [label, value] of [
-      ['IQA Number', audit.iqaNumber], ['Prakalpa', audit.prakalpa],
-      ['Location', audit.location], ['Lead Auditor', audit.leadAuditor],
-      ['Audit Coordinator', audit.auditCoordinator], ['Audit Status', audit.status],
-      ['NC Count', '0'], ['OFI Count', '0'],
-      ['Approved At', declaration.approvedAt?.toISOString?.() || ''],
-    ]) doc.text(`${label}: ${String(value ?? '')}`);
-    doc.moveDown().fontSize(13).text('Lead Auditor Declaration');
-    doc.fontSize(11).text(declaration.remark);
-    if (declaration.coordinatorRemark) {
-      doc.moveDown().fontSize(13).text('Coordinator Remark');
-      doc.fontSize(11).text(declaration.coordinatorRemark);
-    }
-    doc.moveDown().fontSize(9).text('Audit-level closure summary. No NC/OFI finding or IQR has been fabricated.');
     doc.end();
   } catch (err) { next(err); }
 }

@@ -1,3 +1,6 @@
+import { withCorrectivePermissions } from "../services/correctiveActionAccess.js";
+import { notificationFeedback } from "../services/auditNotificationQueue.js";
+import { reportEvent } from "../services/auditNotifications.js";
 import asyncHandler from "../middleware/asyncHandler.js";
 import ApiResponse from "../utils/ApiResponse.js";
 import AppError from "../utils/AppError.js";
@@ -29,7 +32,7 @@ export const getReports = asyncHandler(async (req, res) => {
     new ApiResponse(
       200,
       "Reports fetched successfully",
-      reports
+      await withCorrectivePermissions(reports, req.user)
     )
   );
 });
@@ -62,7 +65,7 @@ export const getReportById = asyncHandler(async (req, res) => {
     new ApiResponse(
       200,
       "Report fetched successfully",
-      report
+      (await withCorrectivePermissions([report], req.user))[0]
     )
   );
 });
@@ -143,6 +146,7 @@ export const sendReportToPrakalpa =
           req.user
         );
 
+      await notificationFeedback(res, settings => reportEvent("action", report, settings));
       res.json(
         new ApiResponse(
           200,
@@ -168,6 +172,7 @@ export const submitPrakalpaCorrectiveAction =
           req.user
         );
 
+      await notificationFeedback(res, settings => reportEvent("actionSubmitted", report, settings));
       res.json(
         new ApiResponse(
           200,
@@ -211,6 +216,7 @@ export const returnReportToPrakalpa =
           req.user
         );
 
+      await notificationFeedback(res, settings => reportEvent("actionReturned", report, settings, report.coordinatorVerificationRemarks));
       res.json(
         new ApiResponse(
           200,
@@ -236,10 +242,11 @@ export const verifyAndCloseReport =
           req.user
         );
 
+      await notificationFeedback(res, settings => reportEvent("actionVerified", report, settings));
       res.json(
         new ApiResponse(
           200,
-          "Corrective action verified. Awaiting Pramukh closure.",
+          "Corrective action verified. Awaiting Audit Coordinator closure.",
           report
         )
       );
@@ -248,5 +255,6 @@ export const verifyAndCloseReport =
 
 export const closeVerifiedReport = asyncHandler(async (req, res) => {
   const report = await reportService.closeVerifiedReport(req.params.id, req.user);
+  await notificationFeedback(res, settings => reportEvent("final", report, settings));
   res.json(new ApiResponse(200, "IQR closed", report));
 });

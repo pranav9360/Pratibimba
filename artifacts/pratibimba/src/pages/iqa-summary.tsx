@@ -1,3 +1,4 @@
+import { isFindingOverdue } from "../services/finding-deadline";
 import { sortAuditRecords } from "../../../../shared/audit-order.mjs";
 import { FilterToolbar } from "../components/filters/filter-toolbar";
 import { FilterSelect } from "../components/filters/filter-select";
@@ -132,7 +133,7 @@ export default function IQASummaryPage() {
 
   // Red flag indicator check
   const isRedFlagged = (report: any) => {
-    return report.status === "open" && getDaysOpen(report) >= 30;
+    return isFindingOverdue(report);
   };
 
   // STEP 1: Replace summaryRows by grouping reports directly on report.iqaNumber

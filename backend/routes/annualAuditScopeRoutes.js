@@ -1,3 +1,5 @@
+import { notificationFeedback } from "../services/auditNotificationQueue.js";
+import { scopePublished } from "../services/auditNotifications.js";
 import express from "express";
 import mongoose from "mongoose";
 import authenticate from "../middleware/authMiddleware.js";
@@ -79,6 +81,7 @@ router.put("/:year", authenticate, authorize("super_admin", "admin"), asyncHandl
     );
   }
   if (!saved) throw new AppError("This scope changed or has been published. Reload it before continuing.", 409);
+  if (saved.status === "published") await notificationFeedback(res, settings => scopePublished(saved, settings));
   res.json(new ApiResponse(200, "Annual audit scope saved", saved));
 }));
 

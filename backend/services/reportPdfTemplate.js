@@ -146,6 +146,7 @@ export function buildReportDocument(report) {
     pair(["Prakalpa Pramukh", report.prakalphaPramukh], ["Audit purpose", report.purpose]);
     pair(["Visit date", dateLabel(report.visitDate)], ["Visit time", report.visitTime]);
     field("Report created on", dateLabel(report.reportCreatedOn, true));
+    if (report.correctiveActionDueOn) field("Corrective action due", dateLabel(report.correctiveActionDueOn));
     field("Audit area", list(report.auditAreas));
   });
 

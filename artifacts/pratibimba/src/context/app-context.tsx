@@ -1,3 +1,4 @@
+import { isFindingOverdue } from "../services/finding-deadline";
 import { requestStatus, logRequestError } from "../services/request-errors";
 import {
   createContext,
@@ -216,6 +217,7 @@ export interface ScheduledAudit {
 }
 
 export interface Report {
+  correctiveActionDueOn?: string;
   id: string;
   iarNumber: string;
   iqrNumber: string;
@@ -691,8 +693,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const getDaysOpen = useCallback((r: Report) => r.status === "closed" ? 0 : Math.floor((Date.now() - new Date(r.createdDate).getTime()) / 86400000), []);
-  const isRedFlagged = useCallback((r: Report) => r.severity === "non_conformance" && r.status === "open" && getDaysOpen(r) > 30, [getDaysOpen]);
-  const isOverdue = useCallback((r: Report) => r.status !== "closed" && !!r.dueDate && new Date(r.dueDate) < new Date(), []);
+  const isRedFlagged = useCallback((r: Report) => r.severity === "non_conformance" && isFindingOverdue(r), []);
+  const isOverdue = useCallback((r: Report) => isFindingOverdue({ ...r, correctiveActionDueOn: r.correctiveActionDueOn || r.dueDate }), []);
 
   /*
    * Do not expose AppContext until the backend has resolved

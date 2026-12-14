@@ -4,6 +4,7 @@ import { useApp } from "../context/app-context";
 import { isRoleAllowed } from "./role-route-guard";
 
 const breadcrumbMap: Record<string, string> = {
+  "/audit-notifications": "Notification Rules",
   "/dashboard":       "Dashboard",
   "/my-prakalpas":    "My Prakalpas",
   "/audit-plan":      "Audit Plan",
@@ -121,6 +122,7 @@ export function TopNav() {
                 { label: "Dashboard", href: "/dashboard", icon: "dashboard", roles: ["audit_coordinator", "auditor", "prakalpa_manager", "admin"] },
                 { label: "Annual Audit Scope", href: "/annual-audit-scope", icon: "fact_check", roles: ["super_admin", "admin", "audit_coordinator"] },
                 { label: "Audit Plan", href: "/audit-plan", icon: "event_note", roles: ["admin", "audit_coordinator", "auditor"] },
+                { label: "Audit Availability", href: "/audit-availability", icon: "event_available", roles: ["audit_coordinator", "auditor", "prakalpa_manager", "admin", "super_admin"] },
                 { label: "Audit Calendar", href: "/audit-calendar", icon: "calendar_month", roles: ["audit_coordinator", "auditor", "admin"] },
                 { label: "Scheduled Audits", href: "/scheduled-audits", icon: "pending_actions", roles: ["audit_coordinator", "auditor", "admin"] },
                 { label: "My Findings", href: "/my-findings", icon: "assignment", roles: ["auditor"] },
@@ -131,6 +133,7 @@ export function TopNav() {
                 { label: "IQA Summary", href: "/iqa-summary", icon: "summarize", roles: ["audit_coordinator", "admin"] },
                 { label: "Prakalpa Management", href: "/prakalpa-management", icon: "account_tree", roles: ["super_admin", "admin"] },
                 { label: "User Management", href: "/user-management", icon: "manage_accounts", roles: ["super_admin", "admin"] },
+                { label: "Notification Rules", href: "/audit-notifications", icon: "notifications", roles: ["super_admin"] },
                 { label: "Roles & Permissions", href: "/role-access", icon: "admin_panel_settings", roles: ["super_admin"] },
               ]
                 .filter((item) => isRoleAllowed(currentUser?.role || "", item.roles))

@@ -37,8 +37,8 @@ function findingStatus(report, today) {
     return { label: "Closed", background: "#dcfce7", color: "#166534" };
   }
   if (report.status === "open") {
-    const age = today - calendarDay(report.reportCreatedOn);
-    return age >= 30
+    const due = calendarDay(report.correctiveActionDueOn);
+    return Number.isFinite(due) && today > due
       ? { label: "Open · Overdue", background: "#fee2e2", color: "#991b1b" }
       : { label: "Open", background: "#fef3c7", color: "#854d0e" };
   }
@@ -175,6 +175,7 @@ export function buildIqaSummaryPdf(reports) {
     const headingHeight = Math.max(25, doc.heightOfString(heading, { width: headingWidth, lineGap: 1 }) + 9);
     const areas = (report.auditAreas || []).join(", ");
     const followUp = [
+      ["Corrective action due", dateLabel(report.correctiveActionDueOn)],
       ["Action taken", report.actionTaken],
       ["Completion remarks", report.completionRemarks],
       ["Closed on", dateLabel(report.closedAt || report.reportClosedOn)],

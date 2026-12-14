@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import Report from "../models/Report.js";
 import ScheduledAudit from "../models/ScheduledAudit.js";
 import AppError from "../utils/AppError.js";
-import { authorizedManagerPrakalpas } from "../services/managerAssignments.js";
+import { loadCorrectivePermissions } from "../services/correctiveActionAccess.js";
 import asyncHandler from "../middleware/asyncHandler.js";
 
 const MAX_SIZE = 8 * 1024 * 1024;
@@ -28,15 +28,14 @@ async function context(req) {
   if (!report) throw new AppError("Report not found", 404);
   const audit = await ScheduledAudit.findById(report.scheduledAudit);
   if (!audit) throw new AppError("Scheduled Audit not found", 409);
-  const user = req.user;
-  const isManager = user.role === "prakalpa_manager" && (await authorizedManagerPrakalpas(user)).includes(String(audit.prakalpa).trim());
-  const isCoordinator = user.role === "audit_coordinator" && Boolean(user.name) && String(user.name).trim() === String(audit.auditCoordinator).trim();
-  if (!isManager && !isCoordinator) throw new AppError("Report not found", 404);
-  return { report, audit, isManager, isCoordinator };
+  const permission = await loadCorrectivePermissions(report, audit, req.user);
+  const canOwnAction = permission.manager || permission.auditee;
+  if (!canOwnAction && !permission.lead && !permission.coordinator) throw new AppError("Report not found", 404);
+  return { report, permission, canOwnAction };
 }
 export const uploadReportActionEvidence = asyncHandler(async (req, res) => {
-  const { report, isManager } = await context(req);
-  if (!isManager || !["sent_to_prakalpa", "returned_to_prakalpa"].includes(report.workflowStatus)) throw new AppError("Evidence upload is only available before submitting corrective action", 409);
+  const { report, permission } = await context(req);
+  if (!permission.submit) throw new AppError("Evidence upload is only available before submitting corrective action", 409);
   if (!req.file || !supported.has(req.file.mimetype) || !signatureMatches(req.file.buffer, req.file.mimetype)) throw new AppError("Upload a valid PDF, PNG, JPEG or WebP", 400);
   if (activeActionProofFiles(report).length >= 10) throw new AppError("Maximum 10 corrective-action proof files", 400);
   const filename = String(req.file.originalname || "proof").replace(/[\\/\x00-\x1f]/g, "_").slice(0,140);
@@ -48,10 +47,10 @@ export const uploadReportActionEvidence = asyncHandler(async (req, res) => {
   res.status(201).json({ success:true, data:{ token, name:filename } });
 });
 export const downloadReportActionEvidence = asyncHandler(async (req,res) => {
-  const { report, isCoordinator } = await context(req);
+  const { report, canOwnAction } = await context(req);
   const id = req.params.fileId;
   if (!mongoose.isValidObjectId(id) || !(report.actionProofFiles || []).includes(PREFIX + id)) throw new AppError("Evidence not found",404);
-  if (actionEvidenceStatus(report, PREFIX + id) !== "active" || (isCoordinator && !submittedActionEvidence(report, PREFIX + id))) throw new AppError("Evidence not available in active review", 404);
+  if (actionEvidenceStatus(report, PREFIX + id) !== "active" || (!canOwnAction && !submittedActionEvidence(report, PREFIX + id))) throw new AppError("Evidence not available in active review", 404);
   const objectId = new mongoose.Types.ObjectId(id);
   const file = await mongoose.connection.db.collection("reportActionEvidence.files").findOne({ _id:objectId, "metadata.reportId":report._id });
   if (!file) throw new AppError("Evidence not found",404);
@@ -62,9 +61,9 @@ export const downloadReportActionEvidence = asyncHandler(async (req,res) => {
 });
 
 export const withdrawReportActionEvidence = asyncHandler(async (req, res) => {
-  const { report, isManager } = await context(req);
+  const { report, permission } = await context(req);
   const token = PREFIX + req.params.fileId;
-  if (!isManager || !["sent_to_prakalpa", "returned_to_prakalpa"].includes(report.workflowStatus)) throw new AppError("Evidence changes are only allowed before submitting or while revising corrective action.", 409);
+  if (!permission.submit) throw new AppError("Evidence changes are only allowed before submitting or while revising corrective action.", 409);
   if (!mongoose.isValidObjectId(req.params.fileId) || !report.actionProofFiles?.includes(token)) throw new AppError("Evidence not found", 404);
   if (actionEvidenceStatus(report, token) !== "active") throw new AppError("Evidence already removed or withdrawn", 409);
   const status = submittedActionEvidence(report, token) ? "withdrawn" : "draft_removed";

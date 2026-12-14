@@ -1,3 +1,5 @@
+import { notificationFeedback } from "../services/auditNotificationQueue.js";
+import { auditHandoff } from "../services/auditNotifications.js";
 import asyncHandler from "../middleware/asyncHandler.js";
 import ApiResponse from "../utils/ApiResponse.js";
 
@@ -241,6 +243,7 @@ export const submitAllConsolidatedFindingsController =
       req.body || {}
     );
 
+    await notificationFeedback(res, settings => auditHandoff(req.params.scheduledAuditId, req.body?.requestId || "consolidated", settings));
     res.json(
       new ApiResponse(
         200,
@@ -260,7 +263,8 @@ export const submitConsolidatedFindingController =
           req.body
         );
 
-      res.json(
+      await notificationFeedback(res, settings => auditHandoff(finding.scheduledAudit, String(finding._id), settings));
+    res.json(
         new ApiResponse(
           200,
           "Consolidated finding submitted to Coordinator successfully",
@@ -536,7 +540,9 @@ export const getLeadBatchStatusController = asyncHandler(async (req, res) => {
 });
 export const submitLeadBatchController = asyncHandler(async (req, res) => {
   const { submitLeadBatchToCoordinator } = await import("../services/auditFindingService.js");
-  res.json(new ApiResponse(200, "Lead batch submitted to Coordinator", await submitLeadBatchToCoordinator(req.params.scheduledAuditId, req.user, req.body || {})));
+  const result = await submitLeadBatchToCoordinator(req.params.scheduledAuditId, req.user, req.body || {});
+  await notificationFeedback(res, settings => auditHandoff(req.params.scheduledAuditId, req.body?.requestId || "legacy", settings));
+  res.json(new ApiResponse(200, "Lead batch submitted to Coordinator", result));
 });
 
 export const discardCoordinatorFindingController = asyncHandler(async(req,res)=>{

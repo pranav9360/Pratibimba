@@ -1,3 +1,4 @@
+import { isFindingOverdue } from "../services/finding-deadline";
 import { ActionEvidenceList } from "../components/action-evidence-list";
 import { actionEvidenceStatus } from "../../../../shared/evidence-status.mjs";
 import { sortAuditRecords } from "../../../../shared/audit-order.mjs";
@@ -39,6 +40,8 @@ interface CompletedAllClear {
 }
 
 interface Report {
+  correctivePermissions?: { submit: boolean; verify: boolean; close: boolean };
+  correctiveActionDueOn?: string;
   _id: string;
   iqrNumber: string;
   iqaNumber: string;
@@ -260,7 +263,6 @@ export default function AllReportsPage() {
     }
   };
 
-  const isAuditor = currentUser.role === "auditor";
   const isManager = currentUser.role === "prakalpa_manager";
   const isCoordinator =
     currentUser.role === "audit_coordinator";
@@ -306,7 +308,7 @@ export default function AllReportsPage() {
 
 
   const handleReturnToPrakalpa = async () => {
-    if (!detailTarget) {
+    if (!detailTarget?.correctivePermissions?.verify) {
       return;
     }
 
@@ -351,7 +353,7 @@ export default function AllReportsPage() {
   };
 
   const handleVerifyAndClose = async () => {
-    if (!detailTarget) {
+    if (!detailTarget?.correctivePermissions?.verify) {
       return;
     }
 
@@ -381,7 +383,7 @@ export default function AllReportsPage() {
       setVerificationRemarks("");
 
       alert(
-        "Corrective action verified. The Pramukh can now close the report."
+        "Corrective action verified. The Audit Coordinator can now close the report."
       );
     } catch (err) {
       logRequestError("Unable to verify corrective action:", err);
@@ -394,9 +396,7 @@ export default function AllReportsPage() {
     }
   };
 
-  const filterReports = useMemo(() => reports.filter(r =>
-    (isManager ? managerPrakalpas.includes(r.prakalpa) : isAuditor ? (r.auditors || []).includes(currentUser.name || "") || r.auditor === currentUser.name : true)
-  ), [reports, isManager, isAuditor, currentUser, managerPrakalpas]);
+  const filterReports = reports;
   const filterPrakalpaOptions = useMemo(() => [...new Set(filterReports.map(r => r.prakalpa).filter(Boolean))], [filterReports]);
   const filterCoordinatorOptions = useMemo(() => [...new Set(filterReports.map(r => r.auditCoordinator).filter(Boolean))], [filterReports]);
 
@@ -436,13 +436,6 @@ export default function AllReportsPage() {
         filterStatus === "All" ||
         (r.status ?? "open").toLowerCase() === filterStatus.toLowerCase();
 
-      const matchUser = isManager
-        ? managerPrakalpas.includes(r.prakalpa)
-        : isAuditor
-        ? (r.auditors || []).includes(currentUser.name || "") ||
-          r.auditor === currentUser.name
-        : true;
-
       return (
         ms &&
         matchAuditId &&
@@ -450,8 +443,7 @@ export default function AllReportsPage() {
         matchPrakalpa &&
         matchClass &&
         matchCoord &&
-        matchStatus &&
-        matchUser
+        matchStatus
       );
     });
   }, [
@@ -464,7 +456,6 @@ export default function AllReportsPage() {
     filterCoordinator,
     filterStatus,
     isManager,
-    isAuditor,
     currentUser,
     managerPrakalpas,
   ]);
@@ -504,18 +495,10 @@ export default function AllReportsPage() {
     { label: "Open OFI Reports", count: openOfiCount, color: "text-amber-800" },
   ];
 
-  // Step 8: Count red-flagged open reports (>30 days open)
-  const redFlaggedCount = useMemo(() => {
-    return filtered.filter((r) => {
-      const startDate = new Date(r.reportCreatedOn || r.createdAt);
-      const endDate =
-        (r.status ?? "open") === "closed" && (r.reportClosedOn || r.closedAt)
-          ? new Date(r.reportClosedOn || r.closedAt!)
-          : new Date();
-      const daysOpen = reportDaysOpen(Number.isFinite(startDate.getTime()) ? startDate.toISOString() : null, Number.isFinite(endDate.getTime()) ? endDate.toISOString() : null) ?? 0;
-      return (r.status ?? "open") === "open" && daysOpen > 30;
-    }).length;
-  }, [filtered]);
+  const redFlaggedCount = useMemo(
+    () => filtered.filter(report => isFindingOverdue(report)).length,
+    [filtered]
+  );
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 space-y-6 min-w-0">
@@ -568,7 +551,7 @@ export default function AllReportsPage() {
           </span>
           <div>
             <p className="font-bold text-error font-label-md">
-              {redFlaggedCount} report(s) open for more than 30 days.
+              {redFlaggedCount} report(s) past their corrective-action due date.
             </p>
             <p className="text-error/70 font-label-md text-sm">
               Immediate attention required.
@@ -658,7 +641,7 @@ export default function AllReportsPage() {
 
                   const daysOpen = reportDaysOpen(Number.isFinite(startDate.getTime()) ? startDate.toISOString() : null, Number.isFinite(endDate.getTime()) ? endDate.toISOString() : null) ?? 0;
 
-                  const isRedFlagged = (report.status ?? "open") === "open" && daysOpen > 30;
+                  const isRedFlagged = isFindingOverdue(report);
                   const ncObs = report.severity === "non_conformance" ? 1 : 0;
                   const ofiObs = report.severity === "open_for_improvement" ? 1 : 0;
 
@@ -691,7 +674,7 @@ export default function AllReportsPage() {
                           {isRedFlagged && (
                             <span
                               className="material-symbols-outlined text-error text-[16px]"
-                              title="Report open for more than 30 days"
+                              title="Report past their corrective-action due date"
                             >
                               flag
                             </span>
@@ -773,7 +756,7 @@ export default function AllReportsPage() {
                       <td className="px-4 py-3">
                         <span
                           className={`font-data-mono text-[12px] ${
-                            daysOpen > 30 && (report.status ?? "open") === "open"
+                            isFindingOverdue(report)
                               ? "text-error font-bold"
                               : daysOpen > 14 && (report.status ?? "open") === "open"
                               ? "text-error/60"
@@ -1090,7 +1073,7 @@ export default function AllReportsPage() {
                     <p className="text-xs text-on-surface-variant mb-1">Days Open</p>
                     <p
                       className={`font-semibold ${
-                        modalDaysOpen > 30 && detailTarget.status === "open"
+                        isFindingOverdue(detailTarget)
                           ? "text-error"
                           : "text-on-surface"
                       }`}
@@ -1173,9 +1156,8 @@ export default function AllReportsPage() {
                       Verify unavailable — awaiting Actions Taken from Prakalpa Manager for this IQR.
                     </div>
                   )}
-                  {/* Coordinator Corrective-Action Verification */}
-                {isCoordinator &&
-                  detailTarget.workflowStatus === "action_submitted" && (
+                  {/* Lead Auditor Corrective-Action Verification */}
+                {detailTarget.correctivePermissions?.verify && (
                     <div className="rounded-xl border border-primary/20 bg-primary/5 p-5 space-y-4">
                       <div>
                         <div className="flex items-center gap-2">
@@ -1184,13 +1166,13 @@ export default function AllReportsPage() {
                           </span>
 
                           <p className="font-semibold text-on-surface">
-                            Coordinator Verification
+                            Lead Auditor Verification
                           </p>
                         </div>
 
                         <p className="text-sm text-on-surface-variant mt-1">
                           Review the Prakalpa corrective action before
-                          returning it for correction or closing the IQR.
+                          returning it for correction or verifying it.
                         </p>
                       </div>
 

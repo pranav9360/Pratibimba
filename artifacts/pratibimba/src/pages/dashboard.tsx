@@ -7,6 +7,8 @@ import { getScheduledAudits } from "../services/scheduledAuditService";
 import { getReports } from "../services/reportService";
 import api from "../services/api";
 
+import { isFindingOverdue } from "../services/finding-deadline";
+
 type DashboardReport = Report & { _id?: string; auditPlan?: string; scheduledAudit?: string; reportCreatedOn?: string; createdAt?: string };
 
 type ScopeEntry = Pick<ScheduledAudit, "prakalpa" | "location" | "sublocation" | "auditAreas">;
@@ -102,10 +104,7 @@ export default function DashboardPage() {
   const auditPlans = data.plans.filter(plan => assessmentStart(plan.auditPlannedDate) === assessmentYear);
   const scheduledAudits = data.schedules.filter(audit => scheduleYear(audit) === assessmentYear);
   const reports = data.reports.filter(report => reportYear(report) === assessmentYear);
-  const isOverdueNC = (report: DashboardReport) => {
-    const created = dateKey(report.reportCreatedOn);
-    return created && (Date.parse(today) - Date.parse(created)) / 86400000 > 30;
-  };
+  const isOverdueNC = (report: DashboardReport) => isFindingOverdue(report, today);
 
   const openReports = reports.filter((r) => r.status === "open");
   const closedReports = reports.filter((r) => r.status === "closed");
@@ -233,7 +232,7 @@ export default function DashboardPage() {
   });
   const auditsPlanned = new Set([...auditPlans, ...scheduledAudits].map(auditKey)).size;
   const auditsCompleted = new Set(completedAudits.map(auditKey)).size;
-  const undatedNCs = ncOpen.filter(report => !dateKey(report.reportCreatedOn)).length;
+  const undatedNCs = ncOpen.filter(report => !report.correctiveActionDueOn).length;
 
   const ncClosedPct = ncReports.length > 0 ? Math.round((ncClosed.length / ncReports.length) * 100) : 0;
   const overdueNCPct = ncReports.length ? percent(overdueNCs.length, ncReports.length) : "0%";
@@ -503,7 +502,7 @@ export default function DashboardPage() {
             { label: "NCs Open", value: ncOpen.length, icon: "radio_button_unchecked", color: "text-error" },
             { label: "NCs Closed", value: ncClosed.length, icon: "check_circle", color: "text-secondary" },
             { label: "% NCs Closed", value: `${ncClosedPct}%`, icon: "percent", color: "text-secondary" },
-            { label: "Overdue NCs (>30 days)", value: ncOpen.length && undatedNCs === ncOpen.length ? "—" : overdueNCs.length, icon: "alarm_off", color: "text-error font-black", emphasis: true },
+            { label: "Overdue NCs", value: ncOpen.length && undatedNCs === ncOpen.length ? "—" : overdueNCs.length, icon: "alarm_off", color: "text-error font-black", emphasis: true },
             { label: "Overdue NCs % of Total", value: ncOpen.length > 0 && undatedNCs === ncOpen.length ? "—" : overdueNCPct, icon: "warning", color: "text-error" },
             { label: "Closure Rate", value: `${closureRate}%`, icon: "donut_large", color: closureRate >= 70 ? "text-secondary" : closureRate >= 40 ? "text-primary" : "text-error" },
           ].map((stat) => (
@@ -516,7 +515,7 @@ export default function DashboardPage() {
             </div>
           ))}
         </div>
-        {undatedNCs > 0 && <p className="mt-3 text-sm text-on-surface-variant">{undatedNCs} open {undatedNCs === 1 ? "NC has" : "NCs have"} no original report date. The overdue count uses dated open NCs, and the percentage uses all NCs.</p>}
+        {undatedNCs > 0 && <p className="mt-3 text-sm text-on-surface-variant">{undatedNCs} open {undatedNCs === 1 ? "NC has" : "NCs have"} no saved corrective-action due date. The overdue count uses open NCs with a due date, and the percentage uses all NCs.</p>}
       </section>
 
       {/* Charts Row */}

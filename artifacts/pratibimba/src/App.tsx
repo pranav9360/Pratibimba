@@ -23,6 +23,9 @@ import AllReportsPage from "./pages/all-reports";
 import OpenReportsPage from "./pages/open-reports";
 import CreateReportPage from "./pages/create-report";
 import IQASummaryPage from "./pages/iqa-summary";
+import { Toaster } from "sonner";
+import AuditNotificationsPage from "./pages/audit-notifications";
+import AuditAvailabilityPage from "./pages/audit-availability";
 import RoleAccessPage from "./pages/role-access";
 import UserManagementPage from "./pages/user-management";
 import PrakalpaManagementPage from "./pages/prakalpa-management";
@@ -248,6 +251,16 @@ function ProtectedRouter() {
         </DashboardLayout>
       </Route>
 
+      <Route path="/audit-notifications">
+        <DashboardLayout>
+          <RoleRouteGuard allowedRoles={["super_admin"]}>
+            <AuditNotificationsPage />
+          </RoleRouteGuard>
+        </DashboardLayout>
+      </Route>
+      <Route path="/audit-availability">
+        <DashboardLayout><AuditAvailabilityPage /></DashboardLayout>
+      </Route>
       <Route path="/role-access">
         <DashboardLayout>
             <RoleRouteGuard allowedRoles={["super_admin"]}>
@@ -347,6 +360,7 @@ function App() {
       base={import.meta.env.BASE_URL.replace(/\/$/, "")}
     >
       <AppRouter />
+      <Toaster position="bottom-right" richColors />
     </WouterRouter>
   );
 }

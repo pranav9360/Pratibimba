@@ -1,3 +1,7 @@
+import { notificationFeedback } from "../services/auditNotificationQueue.js";
+import ScheduledAudit from "../models/ScheduledAudit.js";
+import { auditCompleted, scheduleChanged } from "../services/auditNotifications.js";
+
 import { validationResult } from "express-validator";
 
 import asyncHandler from "../utils/asyncHandler.js";
@@ -52,6 +56,7 @@ export const updateScheduledAudit =
       );
     }
 
+    const previous = await ScheduledAudit.findById(req.params.id).lean().catch(() => null);
     const audit =
       await scheduledAuditService.updateScheduledAudit(
         req.params.id,
@@ -59,6 +64,7 @@ export const updateScheduledAudit =
         req.user
       );
 
+    await notificationFeedback(res, settings => scheduleChanged("rescheduled", audit, previous, settings));
     res.json(
       new ApiResponse(
         200,
@@ -82,6 +88,7 @@ export const completeScheduledAudit =
         req.body?.actualAuditAreas
       );
 
+    await notificationFeedback(res, settings => auditCompleted(audit, settings));
     res.json(
       new ApiResponse(
         200,
@@ -93,11 +100,13 @@ export const completeScheduledAudit =
 
 export const deleteScheduledAudit =
   asyncHandler(async (req, res) => {
+    const previous = await ScheduledAudit.findById(req.params.id).lean().catch(() => null);
     await scheduledAuditService.deleteScheduledAudit(
       req.params.id,
       req.user
     );
 
+    await notificationFeedback(res, settings => scheduleChanged("cancelled", previous, null, settings));
     res.json(
       new ApiResponse(
         200,

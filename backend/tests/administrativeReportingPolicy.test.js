@@ -1,11 +1,9 @@
 import test, { beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import Report from "../models/Report.js";
-import User from "../models/User.js";
-import Prakalpa from "../models/Prakalpa.js";
 import ScheduledAudit from "../models/ScheduledAudit.js";
 import { getReports, updateReport, sendReportToPrakalpa, verifyAndCloseReport, closeVerifiedReport } from "../services/reportService.js";
-import routes from "../routes/reportRoutes.js";
+import { correctivePermissions } from "../services/correctiveActionAccess.js";
 
 const original = { reportFind: Report.find, reportById: Report.findById, auditById: ScheduledAudit.findById };
 let report, filter;
@@ -48,38 +46,50 @@ test("closed and submitted-action reports retain lifecycle barriers", async () =
   }
 });
 
-test("formal closure and Manager action endpoints preserve separation of duties", () => {
-  for (const [path, actors] of [["/:id/verify-close", ["admin", "super_admin", "auditor", "prakalpa_manager"]],
-    ["/:id/submit-action", ["admin", "super_admin", "auditor", "audit_coordinator"]]]) {
-    const gate = routes.stack.find(layer => layer.route?.path === path).route.stack[1].handle;
-    for (const role of actors) {
-      let error; gate({ user: { role } }, {}, e => { error = e; });
-      assert.equal(error.statusCode, 403);
-    }
-  }
-});
-
-test("another coordinator verifies before the assigned dual-role Pramukh can close", async (t) => {
+test("assigned Lead Auditor verifies and assigned Coordinator closes", async () => {
   const coordinator = { role: "audit_coordinator", name: "Assigned Coordinator" };
-  const dual = { _id: "dual", name: "Vani", role: "audit_coordinator", additionalManager: true,
-    active: true, assignedPrakalpas: ["Maintenance"] };
-  const pramukh = { ...dual, role: "prakalpa_manager" };
-  const lookup = records => ({ select() { return this; }, lean: async () => records });
-  t.mock.method(User, "find", () => lookup([dual]));
-  t.mock.method(Prakalpa, "find", () => lookup([{ name: "Maintenance" }]));
-  ScheduledAudit.findById = async () => ({ prakalpa: "Maintenance", auditCoordinator: dual.name });
+  const lead = { _id: "lead", role: "auditor", name: "Assigned Lead" };
+  const auditor = { ...lead, _id: "other" };
+  ScheduledAudit.findById = async () => ({ prakalpa: "Maintenance", auditCoordinator: coordinator.name,
+    leadAuditor: lead.name, leadAuditorId: lead._id });
   report.workflowStatus = "action_submitted";
 
-  await assert.rejects(verifyAndCloseReport("report", {}, dual), { statusCode: 403 });
-  await assert.rejects(closeVerifiedReport("report", pramukh), { statusCode: 409 });
-  ScheduledAudit.findById = async () => ({ prakalpa: "Maintenance", auditCoordinator: coordinator.name });
-  await verifyAndCloseReport("report", {}, coordinator);
+  await assert.rejects(verifyAndCloseReport("report", {}, coordinator), { statusCode: 403 });
+  await assert.rejects(verifyAndCloseReport("report", {}, auditor), { statusCode: 403 });
+  await assert.rejects(closeVerifiedReport("report", coordinator), { statusCode: 409 });
+  await verifyAndCloseReport("report", {}, lead);
   assert.equal(report.workflowStatus, "action_verified");
   assert.equal(report.status, "open");
-  assert.equal(report.verifiedBy, coordinator.name);
-  await assert.rejects(closeVerifiedReport("report", { ...pramukh, _id: "other" }), { statusCode: 404 });
-  await closeVerifiedReport("report", pramukh);
+  assert.equal(report.verifiedBy, lead.name);
+  await assert.rejects(closeVerifiedReport("report", lead), { statusCode: 403 });
+  await assert.rejects(closeVerifiedReport("report", { ...coordinator, name: "Other" }), { statusCode: 403 });
+  await closeVerifiedReport("report", coordinator);
   assert.equal(report.status, "closed");
-  assert.equal(report.closedBy, dual.name);
+  assert.equal(report.closedBy, coordinator.name);
   assert.deepEqual(report.workflowHistory.map(entry => entry.action), ["action_verified", "verified_closed"]);
+});
+
+test("open findings verified under the older workflow require Lead Auditor confirmation", async () => {
+  const coordinator = { role: "audit_coordinator", name: "Assigned Coordinator" };
+  const lead = { role: "auditor", name: "Assigned Lead" };
+  ScheduledAudit.findById = async () => ({ auditCoordinator: coordinator.name, leadAuditor: lead.name });
+  report.workflowStatus = "action_verified";
+  report.verifiedAt = new Date();
+  report.verifiedBy = coordinator.name;
+  await assert.rejects(closeVerifiedReport("report", coordinator), { statusCode: 409 });
+  await verifyAndCloseReport("report", {}, lead);
+  await closeVerifiedReport("report", coordinator);
+  assert.equal(report.status, "closed");
+});
+
+test("assigned Auditee is restricted to released findings in their location, sublocation and areas", () => {
+  const audit = { prakalpa: "P", location: "Bengaluru", sublocation: "North" };
+  const areas = new Map([[JSON.stringify(["P", "Bengaluru", "north"]), { areas: new Set(["it"]) }]]);
+  const auditee = { name: "Auditee", role: "auditor" };
+  const released = { status: "open", workflowStatus: "sent_to_prakalpa", auditAreas: ["IT"] };
+  assert.equal(correctivePermissions(released, audit, auditee, [], areas).submit, true);
+  assert.equal(correctivePermissions(released, { ...audit, sublocation: "South" }, auditee, [], areas).submit, false);
+  assert.equal(correctivePermissions({ ...released, auditAreas: ["IT", "Transport"] }, audit, auditee, [], areas).submit, false);
+  assert.equal(correctivePermissions({ ...released, workflowStatus: "coordinator_generated" }, audit, auditee, [], areas).submit, false);
+  assert.equal(correctivePermissions(released, audit, { role: "prakalpa_manager" }, ["P"], new Map()).submit, true);
 });

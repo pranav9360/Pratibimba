@@ -238,6 +238,8 @@ const reportSchema = new mongoose.Schema(
       default: null,
     },
 
+    correctiveActionDueOn: { type: String, match: /^\d{4}-\d{2}-\d{2}$/ },
+    correctiveActionReminderOn: { type: String, match: /^\d{4}-\d{2}-\d{2}$/ },
     sentToPrakalpaAt: {
       type: Date,
       default: null,
@@ -264,6 +266,8 @@ const reportSchema = new mongoose.Schema(
       default: "",
       trim: true,
     },
+
+    correctiveActionVerifiedByLead: { type: Boolean, default: false },
 
     verifiedAt: {
       type: Date,

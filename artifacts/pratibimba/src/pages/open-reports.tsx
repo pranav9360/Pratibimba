@@ -1,3 +1,4 @@
+import { isFindingOverdue } from "../services/finding-deadline";
 import api from "../services/api";
 import { ActionEvidenceList } from "../components/action-evidence-list";
 import { actionEvidenceStatus } from "../../../../shared/evidence-status.mjs";
@@ -34,6 +35,8 @@ import {
 } from "../services/prakalpaService";
 
 interface Report {
+  correctivePermissions?: { submit: boolean; verify: boolean; close: boolean; manager: boolean; auditee: boolean };
+  correctiveActionDueOn?: string;
   _id: string;
   iqrNumber: string;
   iqaNumber: string;
@@ -350,8 +353,7 @@ export default function OpenReportsPage() {
   };
 
   const handleOpenActionDialog = (report: Report) => {
-    if (currentUser.role !== "prakalpa_manager" ||
-      !["sent_to_prakalpa", "returned_to_prakalpa"].includes(report.workflowStatus || "")) return;
+    if (!report.correctivePermissions?.submit) return;
     setConfirmAction(false);
     setActionTarget(report);
     setActionTaken(report.workflowStatus === "returned_to_prakalpa" ? (report.actionTaken || "") : "");
@@ -361,7 +363,7 @@ export default function OpenReportsPage() {
   };
 
   const handleSubmitCorrectiveAction = async () => {
-    if (!actionTarget || !actionTaken.trim() || currentUser.role !== "prakalpa_manager") return;
+    if (!actionTarget?.correctivePermissions?.submit || !actionTaken.trim()) return;
     setConfirmAction(false);
 
     setClosing(true);
@@ -400,9 +402,9 @@ export default function OpenReportsPage() {
     }
   };
 
-  const handleCoordinatorReturn = async () => {
-    if (!detailTarget || currentUser.role !== "audit_coordinator" || detailTarget.workflowStatus !== "action_submitted") return;
-    if (!verificationRemarks.trim()) { setWorkflowNotice({ title: "Remarks Required", message: "Please enter Coordinator remarks before returning this IQR to the Prakalpa Manager.", kind: "error" }); return; }
+  const handleLeadReturn = async () => {
+    if (!detailTarget?.correctivePermissions?.verify) return;
+    if (!verificationRemarks.trim()) { setWorkflowNotice({ title: "Remarks Required", message: "Please enter Lead Auditor remarks before returning this IQR to the Prakalpa Manager.", kind: "error" }); return; }
     const returnedIqrNumber = detailTarget.iqrNumber;
     setProcessingVerification(true);
     try {
@@ -415,8 +417,8 @@ export default function OpenReportsPage() {
     finally { setProcessingVerification(false); }
   };
 
-  const handleCoordinatorClose = async () => {
-    if (!detailTarget || currentUser.role !== "audit_coordinator" || detailTarget.workflowStatus !== "action_submitted") return;
+  const handleLeadVerify = async () => {
+    if (!detailTarget?.correctivePermissions?.verify) return;
 
     const closedIqrNumber = detailTarget.iqrNumber;
     setProcessingVerification(true);
@@ -425,13 +427,13 @@ export default function OpenReportsPage() {
       await loadReports();
       setDetailTarget(null);
       setVerificationRemarks("");
-      setWorkflowNotice({ title: "Corrective Action Verified", message: `${closedIqrNumber} has been verified and is ready for the Pramukh to close.`, kind: "success" });
+      setWorkflowNotice({ title: "Corrective Action Verified", message: `${closedIqrNumber} has been verified and is ready for the Audit Coordinator to close.`, kind: "success" });
     } catch (error) { logRequestError("Report request failed", error); setWorkflowNotice({ title: "Closure Failed", message: getRequestErrorMessage(error, "Unable to verify this IQR. Please try again."), kind: "error" }); }
     finally { setProcessingVerification(false); }
   };
 
-  const handlePramukhClose = async (report: Report) => {
-    if (!window.confirm(`Close ${report.iqrNumber} after coordinator verification?`)) return;
+  const handleCoordinatorClose = async (report: Report) => {
+    if (!report.correctivePermissions?.close || !window.confirm(`Close ${report.iqrNumber} after Lead Auditor verification?`)) return;
     setProcessingVerification(true);
     try {
       await closeVerifiedReport(report._id);
@@ -443,11 +445,9 @@ export default function OpenReportsPage() {
     } finally { setProcessingVerification(false); }
   };
 
-  const isAuditor = currentUser.role === "auditor";
   const isManager = currentUser.role === "prakalpa_manager";
   const isCoordinator = currentUser.role === "audit_coordinator";
-  const canSubmitAction = (report: Report) => isManager &&
-    ["sent_to_prakalpa", "returned_to_prakalpa"].includes(report.workflowStatus || "");
+  const canSubmitAction = (report: Report) => report.correctivePermissions?.submit === true;
   const [confirmAction, setConfirmAction] = useState(false);
 
   // Filter for reports that are open (or missing status field)
@@ -458,8 +458,8 @@ export default function OpenReportsPage() {
   }, [reports]);
 
   const filterReports = useMemo(() => reports.filter(r =>
-    (!r.status || r.status.toLowerCase() === "open") && (isManager ? managerPrakalpas.includes(r.prakalpa) : isAuditor ? (r.auditors || []).includes(currentUser.name || "") || r.auditor === currentUser.name : true)
-  ), [reports, isManager, isAuditor, currentUser, managerPrakalpas]);
+    (!r.status || r.status.toLowerCase() === "open")
+  ), [reports]);
   const filterPrakalpaOptions = useMemo(() => [...new Set(filterReports.map(r => r.prakalpa).filter(Boolean))], [filterReports]);
   const filterCoordinatorOptions = useMemo(() => [...new Set(filterReports.map(r => r.auditCoordinator).filter(Boolean))], [filterReports]);
 
@@ -497,20 +497,12 @@ export default function OpenReportsPage() {
         filterCoordinator === "All" ||
         r.auditCoordinator === filterCoordinator;
 
-      const matchUser = isManager
-        ? managerPrakalpas.includes(r.prakalpa)
-        : isAuditor
-        ? (r.auditors || []).includes(currentUser.name || "") ||
-          r.auditor === currentUser.name
-        : true;
-
       return (
         ms &&
         matchReportId &&
         matchPrakalpa &&
         matchClass &&
-        matchCoord &&
-        matchUser
+        matchCoord
       );
     });
   }, [
@@ -521,7 +513,6 @@ export default function OpenReportsPage() {
     filterClassification,
     filterCoordinator,
     isManager,
-    isAuditor,
     currentUser,
     managerPrakalpas,
   ]);
@@ -578,10 +569,7 @@ export default function OpenReportsPage() {
   );
 
   const redFlaggedCount = useMemo(() => {
-    return filtered.filter((r) => {
-      const days = reportDaysOpen(r.reportCreatedOn || r.createdAt);
-      return days !== null && days > 30;
-    }).length;
+    return filtered.filter(report => isFindingOverdue(report)).length;
   }, [filtered]);
 
   return (
@@ -658,7 +646,7 @@ export default function OpenReportsPage() {
         </div>)}
       </div>
 
-      {/* Warning Banner for >30d open reports */}
+      {/* Overdue findings banner */}
       {redFlaggedCount > 0 && (
         <div className="bg-error/5 border border-error/30 rounded-xl p-4 flex gap-4 items-center">
           <span className="material-symbols-outlined text-error text-[24px]">
@@ -666,7 +654,7 @@ export default function OpenReportsPage() {
           </span>
           <div>
             <p className="font-bold text-error font-label-md">
-              {redFlaggedCount} report(s) have remained open for more than 30 days.
+              {redFlaggedCount} report(s) have remained past their corrective-action due date.
             </p>
             <p className="text-error/70 font-label-md text-sm">
               Immediate corrective action is recommended.
@@ -719,20 +707,15 @@ export default function OpenReportsPage() {
               (report) => report.severity === "open_for_improvement"
             ).length;
 
-            const oldestDays = Math.max(
-              ...group.reports.map((report) =>
-                reportDaysOpen(report.reportCreatedOn || report.createdAt) ?? 0
-              )
-            );
-
+            const overdueGroup = group.reports.some(report => isFindingOverdue(report));
             const expanded = !!expandedIQAs[group.iqaNumber];
-            const reviewCount = isCoordinator ? group.reports.filter(r => r.workflowStatus === "action_submitted").length : 0;
+            const reviewCount = group.reports.filter(r => r.correctivePermissions?.verify).length;
 
             return (
               <div
                 key={group.iqaNumber}
                 className={`bg-white rounded-xl border shadow-soft overflow-hidden ${
-                  oldestDays > 30
+                  overdueGroup
                     ? "border-error/30"
                     : "border-outline-variant/10"
                 }`}
@@ -758,10 +741,10 @@ export default function OpenReportsPage() {
                           </span>
 
                           {reviewCount > 0 && <span className="rounded-full border border-amber-300 bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-900" title="Click to expand IQRs awaiting review">{reviewCount} Review Required</span>}
-                          {oldestDays > 30 && (
+                          {overdueGroup && (
                             <span
                               className="material-symbols-outlined text-error text-[17px]"
-                              title="Contains report open for more than 30 days"
+                              title="Contains report past their corrective-action due date"
                             >
                               flag
                             </span>
@@ -907,15 +890,15 @@ export default function OpenReportsPage() {
                                 key={report._id}
                                 onClick={() => handleViewReport(report)}
                                 className={`cursor-pointer transition-colors hover:bg-white ${
-                                  days > 30 ? "bg-error/5" : "bg-white/70"
+                                  isFindingOverdue(report) ? "bg-error/5" : "bg-white/70"
                                 }`}
                               >
                                 <td className="px-4 py-3">
                                   <div className="flex items-center gap-2">
-                                    {days > 30 && (
+                                    {isFindingOverdue(report) && (
                                       <span
                                         className="material-symbols-outlined text-error text-[15px]"
-                                        title="Open for more than 30 days"
+                                        title="Past the corrective-action due date"
                                       >
                                         flag
                                       </span>
@@ -980,7 +963,7 @@ export default function OpenReportsPage() {
                                 <td className="px-4 py-3">
                                   <span
                                     className={`font-data-mono text-[12px] ${
-                                      days > 30
+                                      isFindingOverdue(report)
                                         ? "text-error font-bold"
                                         : days > 14
                                         ? "text-error/60"
@@ -1007,21 +990,21 @@ export default function OpenReportsPage() {
                                       >
                                         <span className="material-symbols-outlined text-[18px]">send</span>
                                       </button>
-                                    ) : isManager && report.workflowStatus === "action_verified" ? (
-                                      <button type="button" disabled={processingVerification} onClick={event => { event.stopPropagation(); void handlePramukhClose(report); }}
+                                    ) : report.correctivePermissions?.close ? (
+                                      <button type="button" disabled={processingVerification} onClick={event => { event.stopPropagation(); void handleCoordinatorClose(report); }}
                                         className="rounded-lg bg-emerald-700 px-3 py-2 text-xs text-white disabled:opacity-50">Close IQR</button>
-                                    ) : isManager && report.workflowStatus === "action_submitted" ? (
+                                    ) : (report.correctivePermissions?.manager || report.correctivePermissions?.auditee) && report.workflowStatus === "action_submitted" ? (
                                       <span
                                         className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-slate-100 text-slate-500 cursor-default"
-                                        title="Awaiting Audit Coordinator Review"
-                                        aria-label="Awaiting Audit Coordinator Review"
+                                        title="Awaiting Lead Auditor Review"
+                                        aria-label="Awaiting Lead Auditor Review"
                                       >
                                         <span className="material-symbols-outlined text-[18px]">schedule</span>
                                       </span>
                                     ) : null}
 
                                     {/* Coordinator: per-IQR action in Open Reports */}
-                                    {isCoordinator && report.workflowStatus === "action_submitted" ? (
+                                    {report.correctivePermissions?.verify ? (
                                       <button type="button" onClick={(event) => { event.stopPropagation(); handleViewReport(report); }}
                                         className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
                                         title="Review Actions Taken / Verify" aria-label={`Review ${report.iqrNumber}`}>
@@ -1252,14 +1235,14 @@ export default function OpenReportsPage() {
               {!!detailTarget.workflowHistory?.length && <div className="space-y-3">
                 <button type="button" onClick={() => setShowIqrHistory(v => !v)} aria-expanded={showIqrHistory} className="rounded-lg border border-primary/20 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary/5">{showIqrHistory ? "Hide History" : "View History"} ({detailTarget.workflowHistory.length} events)</button>
                 {showIqrHistory && <div className="space-y-3 rounded-xl border p-4">
-                  <h3 className="font-semibold">Corrective Action and Coordinator Review History</h3>
+                  <h3 className="font-semibold">Corrective Action and Review History</h3>
                   {[...detailTarget.workflowHistory].sort((a,b) => new Date(a.performedAt || 0).getTime() - new Date(b.performedAt || 0).getTime()).map((entry,index) => <div key={`${entry.performedAt || "event"}-${index}`} className="rounded-lg border bg-white p-3 space-y-2">
                     <div className="flex flex-wrap justify-between gap-2"><strong className="text-sm">{entry.action === "action_submitted" ? "Actions Taken Submitted" : entry.action === "returned_to_prakalpa" ? "Returned for Correction" : entry.action.replace(/_/g," ")}</strong><span className="text-xs text-on-surface-variant">{entry.performedAt ? new Date(entry.performedAt).toLocaleString("en-IN") : "Date unavailable"}</span></div>
                     <p className="text-xs text-on-surface-variant">{entry.performedBy || "User"}</p>
                     {entry.action === "action_submitted" && (entry.actionTakenSnapshot ? <p className="whitespace-pre-wrap text-sm"><strong>Actions Taken: </strong>{entry.actionTakenSnapshot}</p> : <p className="text-xs text-on-surface-variant">Original Actions Taken text was not saved in this older event.</p>)}
                     {entry.completionRemarksSnapshot && <p className="whitespace-pre-wrap text-sm"><strong>Completion Remarks: </strong>{entry.completionRemarksSnapshot}</p>}
                     {!!entry.actionProofFilesSnapshot?.length && <div className="text-sm"><strong>Evidence: </strong>{entry.actionProofFilesSnapshot.filter(token=>actionEvidenceStatus(detailTarget,token)!=="draft_removed").map((token,i) => <button type="button" key={`${token}-${i}`} disabled={actionEvidenceStatus(detailTarget,token)!=="active"} onClick={() => void downloadReportActionProof(detailTarget._id,token)} className="ml-2 text-primary underline">Proof {i+1}{actionEvidenceStatus(detailTarget,token)!=="active" ? " · Withdrawn" : ""}</button>)}</div>}
-                    {entry.remarks && <p className="whitespace-pre-wrap text-sm"><strong>{entry.action === "returned_to_prakalpa" ? "Coordinator Remarks" : "Remarks"}: </strong>{entry.remarks}</p>}
+                    {entry.remarks && <p className="whitespace-pre-wrap text-sm"><strong>{entry.action === "returned_to_prakalpa" ? "Lead Auditor Remarks" : "Remarks"}: </strong>{entry.remarks}</p>}
                   </div>)}
                 </div>}
               </div>}
@@ -1303,17 +1286,20 @@ export default function OpenReportsPage() {
                 </div>
               )}
 
-              {/* Coordinator verification is per-IQR; actions only become available after submission. */}
-              {isCoordinator && detailTarget.workflowStatus === "action_submitted" && (
+              {detailTarget.correctivePermissions?.close && (
+                <button type="button" disabled={processingVerification} onClick={() => void handleCoordinatorClose(detailTarget)}
+                  className="rounded-lg bg-emerald-700 px-4 py-2 text-sm text-white disabled:opacity-50">Close IQR</button>
+              )}
+              {detailTarget.correctivePermissions?.verify && (
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 space-y-3">
                   <h3 className="font-semibold text-emerald-900">Review Actions Taken — {detailTarget.iqrNumber}</h3>
-                  <p className="text-sm text-emerald-900">Review the submitted corrective action and proof above before closing or returning this IQR.</p>
-                  <label htmlFor="open-report-verification-remarks" className="block text-sm font-semibold">Coordinator Remarks</label>
+                  <p className="text-sm text-emerald-900">Review the submitted corrective action and proof above before verifying or returning this IQR.</p>
+                  <label htmlFor="open-report-verification-remarks" className="block text-sm font-semibold">Lead Auditor Remarks</label>
                   <textarea id="open-report-verification-remarks" value={verificationRemarks} onChange={(e) => setVerificationRemarks(e.target.value)} rows={3}
                     disabled={processingVerification} placeholder="Required when returning for correction" className="w-full rounded-lg border border-emerald-200 p-3 text-sm" />
                   <div className="flex flex-wrap justify-end gap-3">
                     <button type="button" disabled={processingVerification} onClick={() => setWorkflowConfirm("return")}
-                      className="rounded-lg border border-amber-400 px-4 py-2 text-amber-800 disabled:opacity-50">Return to Prakalpa Manager</button>
+                      className="rounded-lg border border-amber-400 px-4 py-2 text-amber-800 disabled:opacity-50">Return for correction</button>
                     <button type="button" disabled={processingVerification} onClick={() => setWorkflowConfirm("close")}
                       className="rounded-lg bg-emerald-700 px-4 py-2 text-white disabled:opacity-50">Verify Corrective Action</button>
                   </div>
@@ -1380,16 +1366,16 @@ export default function OpenReportsPage() {
         </div>
       )}
 
-      {workflowConfirm && detailTarget && isCoordinator && (
-        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Coordinator confirmation">
+      {workflowConfirm && detailTarget?.correctivePermissions?.verify && (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Lead Auditor confirmation">
           <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl space-y-4 max-h-[85vh] overflow-y-auto overscroll-contain">
-            <h3 className="text-lg font-bold text-on-surface">{workflowConfirm === "return" ? "Return to Prakalpa Manager?" : `Verify ${detailTarget.iqrNumber}?`}</h3>
-            <p className="text-sm text-on-surface-variant">{workflowConfirm === "return" ? `Return ${detailTarget.iqrNumber} to the Prakalpa Manager for correction? The IQR will remain open and your remarks will be saved.` : `Verify the submitted Actions Taken for ${detailTarget.iqrNumber}? The Pramukh can then close the report.`}</p>
-            {workflowConfirm === "return" && !verificationRemarks.trim() && <p className="text-sm text-error">Coordinator remarks are required to return an IQR.</p>}
+            <h3 className="text-lg font-bold text-on-surface">{workflowConfirm === "return" ? "Return for correction?" : `Verify ${detailTarget.iqrNumber}?`}</h3>
+            <p className="text-sm text-on-surface-variant">{workflowConfirm === "return" ? `Return ${detailTarget.iqrNumber} to the Prakalpa for correction? The IQR will remain open and your remarks will be saved.` : `Verify the submitted Actions Taken for ${detailTarget.iqrNumber}? The Audit Coordinator can then close the report.`}</p>
+            {workflowConfirm === "return" && !verificationRemarks.trim() && <p className="text-sm text-error">Lead Auditor remarks are required to return an IQR.</p>}
             <div className="flex justify-end gap-3">
               <button type="button" disabled={processingVerification} onClick={() => setWorkflowConfirm(null)} className="rounded-lg border border-outline-variant px-4 py-2">Cancel</button>
               <button type="button" disabled={processingVerification || (workflowConfirm === "return" && !verificationRemarks.trim())}
-                onClick={async () => { const operation = workflowConfirm; setWorkflowConfirm(null); if (operation === "return") await handleCoordinatorReturn(); else await handleCoordinatorClose(); }}
+                onClick={async () => { const operation = workflowConfirm; setWorkflowConfirm(null); if (operation === "return") await handleLeadReturn(); else await handleLeadVerify(); }}
                 className="rounded-lg bg-primary px-4 py-2 text-white disabled:opacity-50">{processingVerification ? "Processing..." : workflowConfirm === "return" ? "Confirm Return" : "Confirm Verification"}</button>
             </div>
           </div>
@@ -1408,7 +1394,7 @@ export default function OpenReportsPage() {
       )}
 
       {/* Corrective Action Submission Dialog */}
-      {actionTarget && isManager && (
+      {actionTarget?.correctivePermissions?.submit && (
         <div className="fixed inset-0 flex items-center justify-center z-[60] p-4">
           <div
             className="absolute inset-0 bg-black/50"
@@ -1428,9 +1414,9 @@ export default function OpenReportsPage() {
                 <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 space-y-2" role="note">
                   <div className="flex items-center gap-2 text-amber-900 font-semibold text-sm">
                     <span className="material-symbols-outlined text-[19px]">feedback</span>
-                    Audit Coordinator's Return Remarks
+                    Lead Auditor Return Remarks
                   </div>
-                  <p className="text-sm text-amber-950 whitespace-pre-wrap">{actionTarget.coordinatorVerificationRemarks?.trim() || "The Coordinator returned this IQR for correction, but no return remarks were included in the report response. Contact the Audit Coordinator if clarification is needed."}</p>
+                  <p className="text-sm text-amber-950 whitespace-pre-wrap">{actionTarget.coordinatorVerificationRemarks?.trim() || "The Lead Auditor returned this IQR for correction, but no return remarks were included in the report response. Contact the Audit Coordinator if clarification is needed."}</p>
                   <p className="text-xs text-amber-800">Review this feedback, update Actions Taken, and resubmit for verification.</p>
                 </div>
               )}
@@ -1528,7 +1514,7 @@ export default function OpenReportsPage() {
                 <span className="material-symbols-outlined text-[18px]">
                   task_alt
                 </span>
-                {closing ? "Submitting..." : "Confirm & Send to Audit Coordinator"}
+                {closing ? "Submitting..." : "Confirm & Send to Lead Auditor"}
               </button>
             </div>
           </div>
@@ -1536,11 +1522,11 @@ export default function OpenReportsPage() {
       )}
 
       {/* In-app confirmation: never submit evidence or action before confirmation. */}
-      {confirmAction && actionTarget && isManager && (
+      {confirmAction && actionTarget?.correctivePermissions?.submit && (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Confirm corrective action submission">
           <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl space-y-4 max-h-[85vh] overflow-y-auto overscroll-contain">
             <h3 className="font-bold text-lg">Confirm & Send Actions Taken</h3>
-            <p className="text-sm">Submit Actions Taken for {actionTarget.iqrNumber} to the Audit Coordinator? You cannot edit this IQR after submission unless the Coordinator returns it for correction.</p>
+            <p className="text-sm">Submit Actions Taken for {actionTarget.iqrNumber} to the Lead Auditor? You cannot edit this IQR after submission unless the Lead Auditor returns it for correction.</p>
             <div className="flex justify-end gap-3">
               <button type="button" disabled={closing} onClick={() => setConfirmAction(false)} className="px-4 py-2 rounded-lg border">Cancel</button>
               <button type="button" disabled={closing || !actionTaken.trim()} onClick={handleSubmitCorrectiveAction} className="px-4 py-2 rounded-lg bg-primary text-white disabled:opacity-50">{closing ? "Sending..." : "Confirm & Send"}</button>
@@ -1570,8 +1556,8 @@ export default function OpenReportsPage() {
             </h3>
 
             <p className="text-on-surface-variant text-sm font-body-md mb-6 leading-relaxed">
-              {lastSubmittedNumber ? `${lastSubmittedNumber} has been sent to the Audit Coordinator for review. ` : ""}
-              The IQR remains open until the Audit Coordinator verifies and formally closes it.
+              {lastSubmittedNumber ? `${lastSubmittedNumber} has been sent to the Lead Auditor for review. ` : ""}
+              The IQR remains open until the Lead Auditor verifies it and the Audit Coordinator closes it.
             </p>
 
             <button

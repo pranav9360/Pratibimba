@@ -1,3 +1,4 @@
+import AuditeeAssignment from "../models/AuditeeAssignment.js";
 import { test, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
 import mongoose from "mongoose";
@@ -184,6 +185,7 @@ test("missing references and unsafe renaming are rejected without rewriting audi
 });
 
 test("manager report jurisdiction uses all uniquely assigned active Prakalpas and excludes inactive/unassigned ones", async () => {
+  mock(AuditeeAssignment, "find", () => query([]));
   addProject("Dormant", false); manager.assignedPrakalpas.push("Dormant");
   let received;
   mock(ScheduledAudit, "find", filter => { received = filter; return query([{ _id: "test-audit" }, { _id: "second-audit" }]); });
@@ -194,6 +196,7 @@ test("manager report jurisdiction uses all uniquely assigned active Prakalpas an
 });
 
 test("corrective action is permitted for each assigned active Prakalpa and denied elsewhere", async () => {
+  mock(AuditeeAssignment, "find", () => query([]));
   for (const name of ["TEST", "Second", "Third"]) {
     const report = document({ _id: id(), scheduledAudit: id(), workflowStatus: "sent_to_prakalpa", status: "open", workflowHistory: [] });
     mock(Report, "findById", () => query(report));
